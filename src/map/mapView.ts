@@ -22,16 +22,29 @@ const ESRI_ATTR = 'Tiles &copy; Esri';
  * worse than one fewer choice.
  */
 export const BASEMAPS: Record<string, BasemapDef | null> = {
+  // Closest keyless match to the Google Maps base that Earth Engine shows:
+  // shaded terrain, green vegetation, muted water, full labels.
+  'esri-topo': {
+    url: `${ESRI}/World_Topo_Map/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, USGS, Intermap, &copy; OpenStreetMap contributors`,
+    maxZoom: 19,
+  },
+  'esri-terrain': {
+    url: `${ESRI}/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}`,
+    overlay: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, USGS, NOAA`,
+    maxZoom: 13,
+  },
+  'osm-hot': {
+    url: 'https://tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+    attr: '&copy; OpenStreetMap contributors — tiles by Humanitarian OSM Team',
+    maxZoom: 19,
+  },
   'esri-gray': {
     url: `${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`,
     overlay: `${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`,
     attr: `${ESRI_ATTR} — Esri, HERE, Garmin, &copy; OpenStreetMap contributors`,
     maxZoom: 16,
-  },
-  'esri-topo': {
-    url: `${ESRI}/World_Topo_Map/MapServer/tile/{z}/{y}/{x}`,
-    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, USGS, Intermap, &copy; OpenStreetMap contributors`,
-    maxZoom: 19,
   },
   'esri-street': {
     url: `${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
@@ -64,7 +77,7 @@ export const BASEMAPS: Record<string, BasemapDef | null> = {
   none: null,
 };
 
-export const DEFAULT_BASEMAP = 'esri-gray';
+export const DEFAULT_BASEMAP = 'esri-topo';
 
 /** Projects saved before a provider changed fall back rather than go blank. */
 export function resolveBasemapKey(key: string | undefined | null): string {
@@ -86,8 +99,8 @@ export class MapView {
 
   constructor(container: HTMLElement) {
     this.map = L.map(container, {
-      center: [31.52, 74.35],
-      zoom: 11,
+      center: [30.3753, 69.3451], // Pakistan
+      zoom: 5,
       zoomControl: true,
       preferCanvas: true,
       attributionControl: true,

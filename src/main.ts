@@ -1214,7 +1214,7 @@ projectInput.addEventListener('change', async () => {
 
 store.emit();
 mapView.render();
-mapView.map.setView([31.52, 74.35], 11);
+mapView.map.setView([30.3753, 69.3451], 5); // Pakistan
 
 void restoreSession().then((restored) => {
   if (restored) {
@@ -1233,4 +1233,4 @@ showStats('Getting started', [
   ['2. Download', 'Hospitals, roads, more'],
   ['3. Analyse', 'Toolbox in the Analysis tab'],
 ]);
-toast('Opens on Lahore. Search any place in the Data tab, download OSM data, then use the Analysis toolbox.', 'ok', 9000);
+toast('Search a place in the Data tab, download OpenStreetMap data for it, then use the Analysis toolbox.', 'ok', 9000);

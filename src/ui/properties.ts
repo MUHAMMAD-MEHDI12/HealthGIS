@@ -36,12 +36,14 @@ const TRANSFORMS: [string, string][] = [
 const ALIGN: [string, string][] = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
 
 const BASEMAP_OPTS: [string, string][] = [
-  ['esri-gray', 'Light Grey Canvas'],
   ['esri-topo', 'Topographic'],
+  ['esri-terrain', 'Terrain & shaded relief'],
+  ['esri-gray', 'Light Grey Canvas'],
   ['esri-street', 'Street Map'],
   ['esri-imagery', 'Satellite Imagery'],
   ['esri-dark', 'Dark Grey Canvas'],
   ['osm', 'OpenStreetMap'],
+  ['osm-hot', 'OpenStreetMap Humanitarian'],
   ['opentopo', 'OpenTopoMap'],
   ['none', 'None (white)'],
 ];

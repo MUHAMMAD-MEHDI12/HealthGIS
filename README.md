@@ -64,7 +64,11 @@ Distances are geodesic (haversine). Areas are computed on the ellipsoid. Buffers
 
 **Cartographic defaults** — layers load with restrained styling rather than a random palette, auto-labelling only engages where there are few enough points to stay readable, and labels carry a white halo.
 
-**Basemaps** — Light Grey Canvas, Topographic, Street Map, Satellite Imagery, Dark Grey Canvas, OpenStreetMap, OpenTopoMap, or none. All keyless: providers that now require an API key (Carto, Stadia/Stamen) are deliberately excluded, because a basemap that silently fails is worse than one fewer choice. The grey canvases load a separate label layer over the base, which is what keeps place names legible under translucent analysis bands.
+**Basemaps** — Topographic (the default: shaded terrain with vegetation and full labels, the closest keyless equivalent to the Google base map that Earth Engine shows), Terrain & shaded relief, Light Grey Canvas, Street Map, Satellite Imagery, Dark Grey Canvas, OpenStreetMap, OpenStreetMap Humanitarian, OpenTopoMap, or none.
+
+Google's own map tiles are not among them and will not be: serving them outside the Maps Platform breaches Google's terms, and a site doing it can be blocked. Everything here is keyless and licensed for this use.
+
+Pick **Light Grey Canvas** when analysis bands sit on top of the map — a busy basemap competes with the thing you are trying to show. All keyless: providers that now require an API key (Carto, Stadia/Stamen) are deliberately excluded, because a basemap that silently fails is worse than one fewer choice. The grey canvases and the terrain base load a separate label layer over the base, which is what keeps place names legible under translucent analysis bands.
 
 **Nothing is lost.** Every layer, style and page setting is written to IndexedDB as you work and restored when you come back — a crash, a reload or a closed tab costs you nothing. **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo the last twenty-five changes; **Ctrl+S** saves a project file.
 
