@@ -85,6 +85,52 @@ export function resolveBasemapKey(key: string | undefined | null): string {
   return DEFAULT_BASEMAP;
 }
 
+
+/**
+ * Colour function for graduated rendering, or null for a flat fill.
+ *
+ * Exported because the layout's map frames must colour features exactly as the
+ * main map does — a printed map whose bands are all one colour while the screen
+ * shows four is worse than no map.
+ */
+export function classifierFor(layer: GisLayer): ((f: Feature) => string) | null {
+  const field = layer.style.classField;
+  if (!field) return null;
+  const ramp = RAMPS[layer.style.classRamp ?? 'teal'] ?? RAMPS.teal;
+
+  // Ordered bands (service areas) index straight into the ramp rather than
+  // being binned by quantile, so band 0 is always the first ramp colour.
+  const first = layer.data.features[0]?.properties as Record<string, unknown> | undefined;
+  if (field === 'band_index' && first && typeof first.band_count === 'number') {
+    const n = Math.max(1, Number(first.band_count));
+    return (f: Feature) => {
+      const i = Number((f.properties as Record<string, unknown>)?.band_index ?? 0);
+      const t = n === 1 ? 0 : i / (n - 1);
+      return ramp[Math.round(t * (ramp.length - 1))];
+    };
+  }
+
+  const values: number[] = [];
+  for (const f of layer.data.features) {
+    const v = Number((f.properties as Record<string, unknown>)?.[field]);
+    if (Number.isFinite(v)) values.push(v);
+  }
+  if (values.length < 2) return null;
+
+  const sorted = [...values].sort((a, b) => a - b);
+  const breaks = ramp.map((_, i) => sorted[Math.floor((i / ramp.length) * (sorted.length - 1))]);
+
+  return (f: Feature) => {
+    const v = Number((f.properties as Record<string, unknown>)?.[field]);
+    if (!Number.isFinite(v)) return '#9ca3af';
+    let idx = 0;
+    for (let i = ramp.length - 1; i >= 0; i--) {
+      if (v >= breaks[i]) { idx = i; break; }
+    }
+    return ramp[idx];
+  };
+}
+
 export class MapView {
   map: L.Map;
   private basemapLayer: L.TileLayer | null = null;
@@ -193,7 +239,7 @@ export class MapView {
 
   private buildGroup(layer: GisLayer): L.LayerGroup {
     const s = layer.style;
-    const classed = this.classifier(layer);
+    const classed = classifierFor(layer);
 
     const geo = L.geoJSON(layer.data as never, {
       pmIgnore: true,
@@ -246,47 +292,6 @@ export class MapView {
     });
 
     return L.layerGroup([geo], { pmIgnore: true } as L.LayerOptions);
-  }
-
-  /** Colour function for graduated rendering, or null for a flat fill. */
-  private classifier(layer: GisLayer): ((f: Feature) => string) | null {
-    const field = layer.style.classField;
-    if (!field) return null;
-    const ramp0 = RAMPS[layer.style.classRamp ?? 'teal'] ?? RAMPS.teal;
-
-    // Ordered bands (service areas) index straight into the ramp rather than
-    // being binned by quantile, so band 0 is always the first ramp colour.
-    const first = layer.data.features[0]?.properties as Record<string, unknown> | undefined;
-    if (field === 'band_index' && first && typeof first.band_count === 'number') {
-      const n = Math.max(1, Number(first.band_count));
-      return (f: Feature) => {
-        const i = Number((f.properties as Record<string, unknown>)?.band_index ?? 0);
-        const t = n === 1 ? 0 : i / (n - 1);
-        return ramp0[Math.round(t * (ramp0.length - 1))];
-      };
-    }
-
-    const values: number[] = [];
-    for (const f of layer.data.features) {
-      const v = Number((f.properties as Record<string, unknown>)?.[field]);
-      if (Number.isFinite(v)) values.push(v);
-    }
-    if (values.length < 2) return null;
-
-    const ramp = RAMPS[layer.style.classRamp ?? 'teal'] ?? RAMPS.teal;
-    const sorted = [...values].sort((a, b) => a - b);
-    // quantile breaks
-    const breaks = ramp.map((_, i) => sorted[Math.floor((i / ramp.length) * (sorted.length - 1))]);
-
-    return (f: Feature) => {
-      const v = Number((f.properties as Record<string, unknown>)?.[field]);
-      if (!Number.isFinite(v)) return '#9ca3af';
-      let idx = 0;
-      for (let i = ramp.length - 1; i >= 0; i--) {
-        if (v >= breaks[i]) { idx = i; break; }
-      }
-      return ramp[idx];
-    };
   }
 
   zoomTo(layer: GisLayer): void {

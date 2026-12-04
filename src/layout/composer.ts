@@ -1,9 +1,13 @@
 import L from 'leaflet';
+import type { Feature } from 'geojson';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { store } from '../state';
 import type { ElementKind, LayoutElement, Orientation, PageSize } from '../types';
-import { BASEMAPS, DEFAULT_BASEMAP, escapeHtml, legendEntriesFor, resolveBasemapKey } from '../map/mapView';
+import {
+  BASEMAPS, DEFAULT_BASEMAP, classifierFor, darken, escapeHtml,
+  legendEntriesFor, resolveBasemapKey,
+} from '../map/mapView';
 import { downloadBlob, fmt, toast } from '../util';
 
 /** Page dimensions in millimetres, portrait. */
@@ -215,17 +219,28 @@ export class LayoutComposer {
     for (const layer of [...store.layers].reverse()) {
       if (!layer.visible) continue;
       const s = layer.style;
+      // The same classifier the main map uses, so a printed band carries the
+      // colour the screen showed.
+      const classed = classifierFor(layer);
+
       L.geoJSON(layer.data as never, {
-        pointToLayer: (_f, latlng) => L.circleMarker(latlng, {
+        pointToLayer: (feat, latlng) => L.circleMarker(latlng, {
           radius: s.radius, color: s.color, weight: s.weight,
-          fillColor: s.fillColor, fillOpacity: s.fillOpacity,
+          fillColor: classed ? classed(feat as Feature) : s.fillColor,
+          fillOpacity: s.fillOpacity,
         }),
-        style: () => ({
-          color: s.color, weight: s.weight, opacity: s.opacity,
-          dashArray: s.dashArray || undefined,
-          fillColor: s.fillColor,
-          fillOpacity: layer.kind === 'line' ? 0 : s.fillOpacity,
-        }),
+        style: (feat) => {
+          const fill = classed && feat ? classed(feat as Feature) : s.fillColor;
+          const stroke = classed && layer.kind === 'polygon' ? darken(fill, 0.3) : s.color;
+          return {
+            color: stroke, weight: s.weight, opacity: s.opacity,
+            dashArray: s.dashArray || undefined,
+            fillColor: fill,
+            fillOpacity: layer.kind === 'line' ? 0 : s.fillOpacity,
+            lineJoin: 'round' as const,
+            lineCap: 'round' as const,
+          };
+        },
         interactive: false,
       }).addTo(map);
     }
