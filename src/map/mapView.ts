@@ -4,35 +4,78 @@ import { store } from '../state';
 import type { Layer as GisLayer } from '../types';
 import { RAMPS, bboxOf, fmt } from '../util';
 
-export const BASEMAPS: Record<string, { url: string; attr: string; sub?: string[] } | null> = {
-  'carto-light': {
-    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-    attr: '&copy; OpenStreetMap contributors &copy; CARTO',
-    sub: ['a', 'b', 'c', 'd'],
+export interface BasemapDef {
+  url: string;
+  attr: string;
+  sub?: string[];
+  maxZoom?: number;
+  /** Optional labels/reference tiles drawn over the base. */
+  overlay?: string;
+}
+
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+const ESRI_ATTR = 'Tiles &copy; Esri';
+
+/**
+ * Keyless tile providers only. Carto and Stadia/Stamen now require an API key,
+ * so they are deliberately not offered here — a basemap that silently fails is
+ * worse than one fewer choice.
+ */
+export const BASEMAPS: Record<string, BasemapDef | null> = {
+  'esri-gray': {
+    url: `${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`,
+    overlay: `${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, &copy; OpenStreetMap contributors`,
+    maxZoom: 16,
   },
-  'carto-dark': {
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attr: '&copy; OpenStreetMap contributors &copy; CARTO',
-    sub: ['a', 'b', 'c', 'd'],
+  'esri-topo': {
+    url: `${ESRI}/World_Topo_Map/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, USGS, Intermap, &copy; OpenStreetMap contributors`,
+    maxZoom: 19,
+  },
+  'esri-street': {
+    url: `${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, &copy; OpenStreetMap contributors`,
+    maxZoom: 19,
+  },
+  'esri-imagery': {
+    url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`,
+    overlay: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, Maxar, Earthstar Geographics`,
+    maxZoom: 19,
+  },
+  'esri-dark': {
+    url: `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`,
+    overlay: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`,
+    attr: `${ESRI_ATTR} — Esri, HERE, Garmin, &copy; OpenStreetMap contributors`,
+    maxZoom: 16,
   },
   osm: {
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attr: '&copy; OpenStreetMap contributors',
+    maxZoom: 19,
   },
-  'esri-imagery': {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attr: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics',
-  },
-  'esri-topo': {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-    attr: 'Tiles &copy; Esri',
+  opentopo: {
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    sub: ['a', 'b', 'c'],
+    attr: 'Map data &copy; OpenStreetMap contributors, SRTM — style &copy; OpenTopoMap (CC-BY-SA)',
+    maxZoom: 17,
   },
   none: null,
 };
 
+export const DEFAULT_BASEMAP = 'esri-gray';
+
+/** Projects saved before a provider changed fall back rather than go blank. */
+export function resolveBasemapKey(key: string | undefined | null): string {
+  if (key && key in BASEMAPS) return key;
+  return DEFAULT_BASEMAP;
+}
+
 export class MapView {
   map: L.Map;
   private basemapLayer: L.TileLayer | null = null;
+  private basemapOverlay: L.TileLayer | null = null;
   private groups = new Map<string, L.LayerGroup>();
   private graticule: L.LayerGroup | null = null;
   private probeMarker: L.LayerGroup | null = null;
@@ -47,7 +90,7 @@ export class MapView {
       preferCanvas: true,
       attributionControl: true,
     });
-    this.setBasemap('carto-light');
+    this.setBasemap(DEFAULT_BASEMAP);
 
     this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
       const el = document.getElementById('coords');
@@ -59,23 +102,39 @@ export class MapView {
   }
 
   setBasemap(key: string): void {
-    if (this.basemapLayer) { this.map.removeLayer(this.basemapLayer); this.basemapLayer = null; }
-    const def = BASEMAPS[key];
+    for (const l of [this.basemapLayer, this.basemapOverlay]) if (l) this.map.removeLayer(l);
+    this.basemapLayer = null;
+    this.basemapOverlay = null;
+
+    const def = BASEMAPS[resolveBasemapKey(key)];
     if (!def) {
       this.map.getContainer().style.background = '#ffffff';
       return;
     }
+
     this.basemapLayer = L.tileLayer(def.url, {
       attribution: def.attr,
       subdomains: def.sub ?? 'abc',
       maxZoom: 19,
+      maxNativeZoom: def.maxZoom ?? 19,
       crossOrigin: true,
     }).addTo(this.map);
     this.basemapLayer.setZIndex(0);
+
+    if (def.overlay) {
+      this.basemapOverlay = L.tileLayer(def.overlay, {
+        subdomains: def.sub ?? 'abc',
+        maxZoom: 19,
+        maxNativeZoom: def.maxZoom ?? 19,
+        crossOrigin: true,
+        pane: 'shadowPane',
+      }).addTo(this.map);
+    }
   }
 
   setBasemapOpacity(v: number): void {
     this.basemapLayer?.setOpacity(v);
+    this.basemapOverlay?.setOpacity(v);
   }
 
   /** Rebuild every vector layer from the store, bottom-up. */

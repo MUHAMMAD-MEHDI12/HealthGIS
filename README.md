@@ -30,7 +30,7 @@ Load your data, style it, and analyse it.
 
 **Cartographic defaults** — layers load with restrained styling rather than a random palette, auto-labelling only engages where there are few enough points to stay readable, and labels carry a white halo.
 
-**Basemaps** — Carto Positron, Carto Dark Matter, OpenStreetMap, Esri Imagery, Esri Topographic, or none.
+**Basemaps** — Light Grey Canvas, Topographic, Street Map, Satellite Imagery, Dark Grey Canvas, OpenStreetMap, OpenTopoMap, or none. All keyless: providers that now require an API key (Carto, Stadia/Stamen) are deliberately excluded, because a basemap that silently fails is worse than one fewer choice. The grey canvases load a separate label layer over the base, which is what keeps place names legible under translucent analysis bands.
 
 **Export** — any layer as GeoJSON or CSV.
 

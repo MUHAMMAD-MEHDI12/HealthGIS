@@ -3,7 +3,7 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { store } from '../state';
 import type { ElementKind, LayoutElement, Orientation, PageSize } from '../types';
-import { BASEMAPS, escapeHtml } from '../map/mapView';
+import { BASEMAPS, DEFAULT_BASEMAP, escapeHtml, resolveBasemapKey } from '../map/mapView';
 import { downloadBlob, fmt, toast } from '../util';
 
 /** Page dimensions in millimetres, portrait. */
@@ -171,13 +171,20 @@ export class LayoutComposer {
       });
     }
 
-    const key = String(p.basemap ?? 'carto-light');
+    const key = resolveBasemapKey(String(p.basemap ?? DEFAULT_BASEMAP));
     const existing = (map as unknown as { _hgBasemapKey?: string })._hgBasemapKey;
     if (existing !== key) {
       map.eachLayer((l) => { if (l instanceof L.TileLayer) map!.removeLayer(l); });
       const def = BASEMAPS[key];
       if (def) {
-        L.tileLayer(def.url, { subdomains: def.sub ?? 'abc', maxZoom: 19, crossOrigin: true }).addTo(map);
+        const opts = {
+          subdomains: def.sub ?? 'abc',
+          maxZoom: 19,
+          maxNativeZoom: def.maxZoom ?? 19,
+          crossOrigin: true,
+        };
+        L.tileLayer(def.url, opts).addTo(map);
+        if (def.overlay) L.tileLayer(def.overlay, { ...opts, pane: 'shadowPane' }).addTo(map);
       }
       (map as unknown as { _hgBasemapKey?: string })._hgBasemapKey = key;
     }
@@ -592,10 +599,10 @@ function defaultsFor(kind: ElementKind, pw: number, ph: number):
   switch (kind) {
     case 'map':
       return { x: m, y: 30, w: pw - 2 * m - 55, h: ph - 30 - m - 20,
-        props: { basemap: 'carto-light', borderWidth: 1, borderColor: '#333333', lat: 31.52, lng: 74.35, zoom: 11 } };
+        props: { basemap: DEFAULT_BASEMAP, borderWidth: 1, borderColor: '#333333', lat: 31.52, lng: 74.35, zoom: 11 } };
     case 'inset':
       return { x: pw - 50, y: ph - 75, w: 40, h: 34,
-        props: { basemap: 'carto-light', borderWidth: 1, borderColor: '#333333', lat: 30.5, lng: 71.5, zoom: 6 } };
+        props: { basemap: DEFAULT_BASEMAP, borderWidth: 1, borderColor: '#333333', lat: 30.5, lng: 71.5, zoom: 6 } };
     case 'title':
       return { x: m, y: 8, w: pw - 2 * m, h: 12,
         props: { text: 'Health Facility Accessibility — Lahore', size: 18, align: 'center', color: '#111111' } };
@@ -621,7 +628,7 @@ function defaultsFor(kind: ElementKind, pw: number, ph: number):
       return { x: pw - 50, y: 95, w: 40, h: 38, props: { rows: 8, cols: 3, size: 6 } };
     case 'credits':
       return { x: m, y: ph - 12, w: pw - 2 * m - 30, h: 8,
-        props: { text: 'Data: user supplied · Basemap: © OpenStreetMap contributors, © CARTO · Produced with HealthGIS',
+        props: { text: 'Data: user supplied · Basemap: Esri, HERE, Garmin, © OpenStreetMap contributors · Produced with HealthGIS',
           size: 6.5, align: 'left', color: '#555555' } };
     case 'rect':
       return { x: 40, y: 60, w: 50, h: 30, props: { fill: 'rgba(255,255,255,0.85)', borderColor: '#333333', borderWidth: 1, radius: 0 } };

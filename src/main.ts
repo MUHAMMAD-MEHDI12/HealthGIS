@@ -1,7 +1,7 @@
 import './style.css';
 import L from 'leaflet';
 import { store } from './state';
-import { MapView, escapeHtml } from './map/mapView';
+import { MapView, escapeHtml, resolveBasemapKey } from './map/mapView';
 import { LayoutComposer } from './layout/composer';
 import { renderProperties } from './ui/properties';
 import { importFile } from './io/importers';
@@ -685,8 +685,9 @@ projectInput.addEventListener('change', async () => {
     composer.setPage(store.page.size, store.page.orientation);
     if (p.view) {
       mapView.map.setView(p.view.center, p.view.zoom);
-      mapView.setBasemap(p.view.basemap);
-      (document.getElementById('basemap-select') as HTMLSelectElement).value = p.view.basemap;
+      const key = resolveBasemapKey(p.view.basemap);
+      mapView.setBasemap(key);
+      (document.getElementById('basemap-select') as HTMLSelectElement).value = key;
     }
     store.emit();
     mapView.render();

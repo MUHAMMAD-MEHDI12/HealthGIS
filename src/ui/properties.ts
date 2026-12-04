@@ -18,11 +18,13 @@ const FONTS: [string, string][] = [
 const ALIGN: [string, string][] = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
 
 const BASEMAP_OPTS: [string, string][] = [
-  ['carto-light', 'Carto Positron'],
-  ['carto-dark', 'Carto Dark Matter'],
+  ['esri-gray', 'Light Grey Canvas'],
+  ['esri-topo', 'Topographic'],
+  ['esri-street', 'Street Map'],
+  ['esri-imagery', 'Satellite Imagery'],
+  ['esri-dark', 'Dark Grey Canvas'],
   ['osm', 'OpenStreetMap'],
-  ['esri-imagery', 'Esri Imagery'],
-  ['esri-topo', 'Esri Topographic'],
+  ['opentopo', 'OpenTopoMap'],
   ['none', 'None (white)'],
 ];
 
