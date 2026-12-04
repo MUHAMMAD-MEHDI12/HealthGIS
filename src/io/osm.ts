@@ -10,11 +10,25 @@ import type { Feature, FeatureCollection } from 'geojson';
  */
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org';
+/**
+ * Public Overpass mirrors. All are community-run and rate-limit by address, so
+ * the list is rotated rather than walked from the top every time — otherwise
+ * the first entry absorbs every request and starts refusing within minutes.
+ */
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.osm.ch/api/interpreter',
+  'https://overpass.osm.jp/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
+
+let rotation = Math.floor(Math.random() * OVERPASS_ENDPOINTS.length);
+
+function mirrorOrder(): string[] {
+  const start = rotation++ % OVERPASS_ENDPOINTS.length;
+  return [...OVERPASS_ENDPOINTS.slice(start), ...OVERPASS_ENDPOINTS.slice(0, start)];
+}
 
 export interface PlaceResult {
   name: string;
@@ -180,7 +194,7 @@ export async function fetchOsm(
 
   let lastError: Error | null = null;
 
-  for (const endpoint of OVERPASS_ENDPOINTS) {
+  for (const endpoint of mirrorOrder()) {
     const host = new URL(endpoint).hostname;
 
     // Two attempts per mirror: a rate limit usually clears within seconds.
