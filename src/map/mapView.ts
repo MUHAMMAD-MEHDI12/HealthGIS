@@ -81,6 +81,8 @@ export class MapView {
   private probeMarker: L.LayerGroup | null = null;
   showLabels = true;
   onMapClick: ((latlng: L.LatLng) => void) | null = null;
+  /** Return true to swallow the click, e.g. while erasing. */
+  onFeatureClick: ((layer: GisLayer, feature: Feature) => boolean) | null = null;
 
   constructor(container: HTMLElement) {
     this.map = L.map(container, {
@@ -196,6 +198,12 @@ export class MapView {
         };
       },
       onEachFeature: (feat, lyr) => {
+        lyr.on('click', (e: L.LeafletMouseEvent) => {
+          if (this.onFeatureClick?.(layer, feat as Feature)) {
+            L.DomEvent.stopPropagation(e);
+            lyr.closePopup();
+          }
+        });
         lyr.bindPopup(() => popupHtml(feat as Feature, layer.name), { maxWidth: 320 });
         if (this.showLabels && s.labelField) {
           const v = (feat.properties ?? {})[s.labelField];

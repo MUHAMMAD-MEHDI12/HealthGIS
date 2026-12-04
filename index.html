@@ -25,6 +25,7 @@
       <button data-mode="layout" role="tab">Layout</button>
     </nav>
     <div class="topbar-actions">
+      <button id="new-project" class="btn ghost-btn" title="Clear everything and start again">New project</button>
       <span id="crs-badge" title="Coordinate reference system">EPSG:4326 / 3857</span>
       <a class="ghost-link" href="https://github.com/MUHAMMAD-MEHDI12/HealthGIS" target="_blank" rel="noopener">Source</a>
     </div>
@@ -174,7 +175,8 @@
           <button class="dz-btn" data-draw="Circle" title="Draw circles">Circle</button>
           <span class="dz-sep"></span>
           <button class="dz-btn" id="dz-edit" title="Move vertices of drawn features">Edit</button>
-          <button class="dz-btn" id="dz-stop" title="Stop drawing">Done</button>
+          <button class="dz-btn danger" id="dz-erase" title="Click a feature on the map to delete it">Erase</button>
+          <button class="dz-btn" id="dz-stop" title="Stop drawing or erasing">Done</button>
           <span class="dz-sep"></span>
           <select id="dz-target" class="dz-select" title="Layer that new shapes are added to"></select>
         </div>

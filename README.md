@@ -18,7 +18,9 @@ Load your data, style it, and analyse it.
 
 **Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
 
-**Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
+**New project** — the button in the top bar clears every layer and layout element and wipes the saved session, after asking. Ctrl+Z still brings the old one back.
+
+**Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. **Erase** turns the map into a target: click any feature, in any layer, to delete it, with Ctrl+Z to undo and Esc to stop. A layer emptied by erasing removes itself. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
 
 **Analysis toolbox** — twenty-five tools, searchable and grouped, each opening a parameter dialog that remembers your last settings.
 

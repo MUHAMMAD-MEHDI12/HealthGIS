@@ -31,6 +31,10 @@ import {
 
 const mapView = new MapView(document.getElementById('map')!);
 const composer = new LayoutComposer(document.getElementById('page')!);
+// Exposed so automated checks can convert coordinates to screen positions;
+// the canvas renderer draws no DOM node per feature to target instead.
+(window as unknown as Record<string, unknown>).__hgMapForTest = mapView.map;
+
 composer.viewProvider = () => {
   const c = mapView.map.getCenter();
   return { lat: c.lat, lng: c.lng, zoom: mapView.map.getZoom() };
@@ -892,6 +896,7 @@ function setDrawButton(active: HTMLElement | null): void {
 document.querySelectorAll<HTMLButtonElement>('.dz-btn[data-draw]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const shape = btn.dataset.draw as DrawShape;
+    setEraseMode(false);
     if (btn.classList.contains('on')) { digitizer.stop(); setDrawButton(null); return; }
     digitizer.start(shape);
     setDrawButton(btn);
@@ -915,6 +920,7 @@ editBtn.addEventListener('click', () => {
 document.getElementById('dz-stop')!.addEventListener('click', () => {
   digitizer.stop();
   setDrawButton(null);
+  setEraseMode(false);
 });
 
 const dzTarget = document.getElementById('dz-target') as HTMLSelectElement;
@@ -926,6 +932,95 @@ function renderDigitizeTargets(): void {
   if (prev && store.layer(prev)) dzTarget.value = prev;
 }
 dzTarget.addEventListener('change', () => digitizer.setTarget(dzTarget.value || null));
+
+
+/* ------------------------------------------------------------------ */
+/* New project                                                         */
+/* ------------------------------------------------------------------ */
+
+document.getElementById('new-project')!.addEventListener('click', async () => {
+  const hasWork = store.layers.length > 0 || store.elements.length > 0;
+  if (hasWork && !confirm(
+    'Start a new project?\n\nEvery layer and layout element is removed and the saved session is cleared. ' +
+    'Save a project file first if you want to keep this one.')) return;
+
+  remember();
+  digitizer.stop();
+  setDrawButton(null);
+  eraseMode = false;
+
+  await clearSession();
+  store.layers = [];
+  store.elements = [];
+  store.selectedLayerId = null;
+  store.selectedElementId = null;
+  store.page = { size: 'A4', orientation: 'landscape' };
+  history.clear();
+
+  (document.getElementById('page-size') as HTMLSelectElement).value = 'A4';
+  (document.getElementById('page-orientation') as HTMLSelectElement).value = 'landscape';
+  composer.setPage('A4', 'landscape');
+
+  store.emit();
+  mapView.render();
+  composer.render();
+  showStats('New project', [
+    ['1. Find a place', 'Search any city'],
+    ['2. Download', 'Hospitals, roads, more'],
+    ['3. Analyse', 'Toolbox in the Analysis tab'],
+  ]);
+  toast('New project. Ctrl+Z still brings the last one back.', 'ok', 6000);
+});
+
+/* ------------------------------------------------------------------ */
+/* Erasing features                                                    */
+/* ------------------------------------------------------------------ */
+
+let eraseMode = false;
+const eraseBtn = document.getElementById('dz-erase')!;
+
+function setEraseMode(on: boolean): void {
+  eraseMode = on;
+  eraseBtn.classList.toggle('on', on);
+  document.getElementById('map')!.classList.toggle('erasing', on);
+  if (on) {
+    digitizer.stop();
+    document.querySelectorAll<HTMLElement>('.dz-btn[data-draw]').forEach((b) => b.classList.remove('on'));
+    document.getElementById('dz-edit')!.classList.remove('on');
+    toast('Click any feature on the map to delete it. Ctrl+Z undoes. Press Esc or Done to stop.', 'warn', 7000);
+  }
+}
+
+eraseBtn.addEventListener('click', () => setEraseMode(!eraseMode));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && eraseMode) setEraseMode(false);
+});
+
+mapView.onFeatureClick = (layer, feature) => {
+  if (!eraseMode) return false;
+
+  const index = layer.data.features.indexOf(feature);
+  if (index < 0) return false;
+
+  remember();
+  layer.data.features.splice(index, 1);
+  store.refreshKind(layer.id);
+
+  // A layer emptied by erasing has nothing left to show or analyse.
+  if (!layer.data.features.length) {
+    store.removeLayer(layer.id);
+    toast(`Last feature erased — “${layer.name}” removed.`, 'warn');
+  } else {
+    const label = String((feature.properties as Record<string, unknown>)?.name ?? feature.geometry?.type ?? 'Feature');
+    toast(`Erased ${label}. ${layer.data.features.length} left in “${layer.name}”.`);
+  }
+
+  store.emit();
+  mapView.render();
+  composer.refreshFrames();
+  return true;
+};
 
 /* ------------------------------------------------------------------ */
 /* Export (map mode)                                                   */
