@@ -12,16 +12,17 @@ A browser-based GIS for health accessibility analysis and publication-ready map 
 
 Load your data, style it, and analyse it.
 
-**Works anywhere in the world.** Search any city, district or address (Nominatim), then download live OpenStreetMap data for the current view: hospitals, clinics and doctors, pharmacies, schools, fast food, restaurants and cafes, the driving or walking road network, buildings, residential land use, administrative boundaries, and rivers and water. Downloads are tried across three public Overpass mirrors in turn, tags are trimmed to the ones that matter for analysis, and the extent is refused above 10,000 km² because the query would time out.
+**Works anywhere in the world.** Search any city, district or address (Nominatim), then download live OpenStreetMap data for the current view — or for a shape you drew, with results clipped back to it: hospitals, clinics and doctors, pharmacies, schools, fast food, restaurants and cafes, the driving or walking road network, buildings, residential land use, administrative boundaries, and rivers and water. Downloads are tried across three public Overpass mirrors in turn, tags are trimmed to the ones that matter for analysis, and the extent is refused above 10,000 km² because the query would time out.
 
 **Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
 
 **Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
 
-**Analysis toolbox** — eighteen tools, searchable and grouped, each opening a parameter dialog that remembers your last settings.
+**Analysis toolbox** — twenty-five tools, searchable and grouped, each opening a parameter dialog that remembers your last settings.
 
 | Group | Tools |
 |---|---|
+| Outbreak & epidemiology | Extract features inside a shape · Assign cases to nearest source · Thiessen catchments · Cluster detection (spatial scan) · Clustering test (nearest neighbour) · Exposure rings · Spread simulation along roads |
 | Health accessibility | Network service area · Network distance to nearest facility · Two-step floating catchment (E2SFCA) · Coverage gap |
 | Proximity | Buffer · Count within radius · Join nearest feature |
 | Overlay | Clip · Intersect · Difference · Dissolve |
@@ -32,6 +33,9 @@ Notes on the ones that aren't obvious:
 
 - **Network service area** builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment, which is what gives an isochrone its network-following edge — then buffers and dissolves it. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` classes, `maxspeed` and `oneway`.
 - **Network distance to nearest facility** returns, for every origin point, the travel time and road distance to its nearest facility, the facility's name, and optionally the route line itself, reconstructed from the shortest-path tree.
+- **Cluster detection** is Kulldorff's circular spatial scan. Circles grow around candidate centres; for each, the Poisson log-likelihood ratio of the case rate inside against outside is computed, and the largest is the most likely cluster. Significance comes from Monte Carlo replications that scatter the same number of cases across the population at random — so the p-value is earned, not assumed. A cluster that fails the test is drawn dashed and grey rather than red.
+- **Assign cases to nearest source** is John Snow's Broad Street argument: every case goes to its closest candidate source, and the share taken by the leading one is reported. Pair it with **Thiessen catchments** to draw the territory each source owns, and with **Clustering test** (Clark–Evans) to check whether the pattern is clustered at all before reading anything into it.
+- **Spread simulation** propagates a constant-rate front along the street network from an origin and returns the area reached each day. It is a geometric model, not an epidemiological one: it says nothing about transmission, immunity or intervention, and the tool says so when it runs. It refuses outright if the origin sits in an isolated fragment of the network rather than returning a misleadingly small result.
 - **E2SFCA** is the enhanced two-step floating catchment area method — the standard spatial accessibility index in health geography. Step one computes a supply-to-demand ratio at each facility, weighting population by Gaussian distance decay; step two sums those ratios at each population point. Capacity and population fields are optional; without them every facility and point counts as one.
 
 ### Accuracy
@@ -70,7 +74,7 @@ The app opens on a world view with no layers; the Lahore sample is loaded on dem
 
 **These coordinates are approximate and were assembled to exercise the software. They are not surveyed, not official, and the "zones" are not administrative boundaries.**
 
-The road layer deserves a specific warning. It combines about twenty real arterials with a **procedurally generated street grid** — a jittered lattice clipped to the district outline. That grid exists only so the routing engine has a network dense enough to produce realistic-looking service areas in the demo. It is not Lahore's street layout, and any travel time computed over it is fictional. Grid segments carry `synthetic: true` in their attributes so you can filter them out.
+The road layer deserves a specific warning. It combines about twenty real arterials with a **procedurally generated street grid** — a jittered lattice clipped to the district outline, with arterial vertices snapped onto the lattice so the whole thing forms one connected network. That grid exists only so the routing engine has a network dense enough to produce realistic-looking service areas in the demo. It is not Lahore's street layout, and any travel time computed over it is fictional. Grid segments carry `synthetic: true` in their attributes so you can filter them out.
 
 Replace it with real data before producing anything you intend to publish or act on. Good sources: OpenStreetMap extracts via [Geofabrik](https://download.geofabrik.de/asia/pakistan.html) or [Overpass Turbo](https://overpass-turbo.eu/), your own QGIS exports, or official health-department facility registers.
 
@@ -100,6 +104,7 @@ The routing engine — graph construction, spatial index, binary-heap Dijkstra �
 ```
 src/
   analysis/   graph.ts (routing engine), tools.ts (spatial analysis),
+              outbreak.ts (scan statistic, Thiessen, case assignment),
               toolbox.ts (tool registry), projection.ts (metric CRS)
   data/       demo.ts (dummy Lahore dataset)
   io/         importers.ts, exporters.ts, osm.ts (Nominatim + Overpass)

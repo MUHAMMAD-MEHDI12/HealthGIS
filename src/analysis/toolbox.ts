@@ -6,6 +6,11 @@ import {
   coverageGap, kernelDensity, multiRingBuffer, proximityCount, serviceArea, zonalCount,
 } from './tools';
 import { areaM2, projectCollection, projectorFor } from './projection';
+import {
+  assignCasesToSources, exposureRings, nearestNeighbourIndex,
+  selectWithin, spatialScan, thiessen,
+} from './outbreak';
+import { networkBands } from './tools';
 import { fc, fmt, haversine, metresLabel, repPoint } from '../util';
 
 /* ------------------------------------------------------------------ */
@@ -368,6 +373,285 @@ export const TOOLS: Tool[] = [
           ['Area covered', `${fmt(res.coveredPct)}%`],
           ['Gap area', `${fmt(res.gapAreaKm2)} km²`],
         ],
+      };
+    },
+  },
+
+
+  /* ---------------- Outbreak & epidemiology ---------------- */
+
+  {
+    id: 'select-within',
+    name: 'Extract features inside a shape',
+    group: 'Outbreak & epidemiology',
+    description: 'Pull out everything from a layer that falls inside a polygon you drew or imported.',
+    params: [
+      { key: 'input', label: 'Layer to extract from', type: 'layer', kinds: ['point'] },
+      { key: 'mask', label: 'Selection shape', type: 'layer', kinds: ['polygon'],
+        hint: 'A rectangle or polygon from the digitizing toolbar works well.' },
+    ],
+    run(ctx) {
+      const input = ctx.layer('input');
+      const out = selectWithin(input, ctx.layer('mask'));
+      return {
+        layers: [{
+          name: `${ctx.layerName('input')} inside ${ctx.layerName('mask')}`,
+          data: out,
+          style: { color: '#ffffff', fillColor: '#dc2626', weight: 1.6, radius: 6, fillOpacity: 1 },
+        }],
+        stats: [
+          ['Searched', String(input.features.length)],
+          ['Inside shape', String(out.features.length)],
+          ['Share', `${fmt(input.features.length ? (out.features.length / input.features.length) * 100 : 0)}%`],
+        ],
+      };
+    },
+  },
+
+  {
+    id: 'case-source',
+    name: 'Assign cases to nearest source',
+    group: 'Outbreak & epidemiology',
+    description: 'John Snow’s method: give every case to its closest candidate source and see which one dominates.',
+    params: [
+      { key: 'cases', label: 'Case points', type: 'layer', kinds: ['point'] },
+      { key: 'sources', label: 'Candidate sources', type: 'layer', kinds: ['point'],
+        hint: 'Water points, markets, clinics — whatever you suspect.' },
+      { key: 'nameField', label: 'Source name field', type: 'field', from: 'sources', optional: true },
+      { key: 'weightField', label: 'Cases per point', type: 'field', from: 'cases', numeric: true, optional: true,
+        hint: 'Leave blank if each point is one case.' },
+    ],
+    run(ctx) {
+      const res = assignCasesToSources(
+        ctx.layer('cases'), ctx.layer('sources'), ctx.field('nameField'), ctx.field('weightField'));
+      return {
+        layers: [
+          { name: `Cases by source — ${ctx.layerName('cases')}`, data: res.cases,
+            style: { classField: 'source_index', classRamp: 'spectral', radius: 4.5, weight: 1, color: '#ffffff' } },
+          { name: `Source load — ${ctx.layerName('sources')}`, data: res.sources,
+            style: { classField: 'assigned_cases', classRamp: 'heat', radius: 8, weight: 2, color: '#111111', labelField: 'assigned_cases' } },
+        ],
+        stats: [
+          ['Total cases', fmt(res.totalCases, 0)],
+          ['Leading source', res.topSourceName],
+          ['Its share', `${fmt(res.topSourceShare)}%`],
+        ],
+        message: res.topSourceShare > 50
+          ? `${res.topSourceName} is nearest for ${fmt(res.topSourceShare)}% of cases — a concentration worth investigating.`
+          : 'No single source dominates. Cases may have more than one origin, or distance may not be the deciding factor.',
+      };
+    },
+  },
+
+  {
+    id: 'thiessen',
+    name: 'Thiessen (Voronoi) catchments',
+    group: 'Outbreak & epidemiology',
+    description: 'The area closer to each source than to any other — the catchment Snow drew by hand.',
+    params: [
+      { key: 'sources', label: 'Source points', type: 'layer', kinds: ['point'] },
+      { key: 'pad', label: 'Extend beyond sources (km)', type: 'number', default: 5, min: 0, step: 1 },
+    ],
+    run(ctx) {
+      const out = thiessen(ctx.layer('sources'), ctx.num('pad'));
+      return {
+        layers: [{
+          name: `Catchments — ${ctx.layerName('sources')}`,
+          data: out,
+          style: { fillOpacity: 0.18, weight: 1.4 },
+        }],
+        stats: [['Sources', String(ctx.layer('sources').features.length)], ['Catchments', String(out.features.length)]],
+      };
+    },
+  },
+
+  {
+    id: 'scan',
+    name: 'Cluster detection (spatial scan)',
+    group: 'Outbreak & epidemiology',
+    description: 'Kulldorff circular scan: finds the most likely cluster and tests it against chance.',
+    params: [
+      { key: 'cases', label: 'Case points', type: 'layer', kinds: ['point'] },
+      { key: 'population', label: 'Population points', type: 'layer', kinds: ['point'],
+        hint: 'The at-risk population, or a control group.' },
+      { key: 'popField', label: 'Population field', type: 'field', from: 'population', numeric: true, optional: true },
+      { key: 'maxFraction', label: 'Max cluster size (share of population)', type: 'number', default: 0.5, min: 0.05, max: 0.9, step: 0.05 },
+      { key: 'sims', label: 'Monte Carlo replications', type: 'number', default: 99, min: 19, max: 999, step: 10,
+        hint: 'More replications give a finer p-value and take longer.' },
+    ],
+    run(ctx) {
+      const res = spatialScan(
+        ctx.layer('cases'), ctx.layer('population'), ctx.field('popField'),
+        ctx.num('maxFraction'), Math.round(ctx.num('sims')), ctx.progress);
+
+      if (!res.cluster) {
+        return { stats: [['Result', 'No cluster with excess cases was found.']] };
+      }
+
+      const significant = res.pValue <= 0.05;
+      return {
+        layers: [{
+          name: `Most likely cluster (p = ${res.pValue.toFixed(3)})`,
+          data: fc([res.cluster]),
+          style: { color: significant ? '#dc2626' : '#78716c', fillColor: '#dc2626',
+            fillOpacity: significant ? 0.18 : 0.08, weight: 2.4, dashArray: significant ? '' : '6 4' },
+        }],
+        stats: [
+          ['Cluster radius', metresLabel(res.radiusM)],
+          ['Cases inside', String(res.casesInside)],
+          ['Expected inside', fmt(res.expectedInside, 2)],
+          ['Relative risk', fmt(res.relativeRisk, 2)],
+          ['Log-likelihood', fmt(res.logLikelihood, 2)],
+          ['p-value', res.pValue.toFixed(4)],
+          ['Replications', String(res.simulations)],
+        ],
+        message: significant
+          ? `Significant cluster: ${res.casesInside} cases where ${fmt(res.expectedInside, 1)} were expected, ${fmt(res.relativeRisk, 1)}× the background rate (p = ${res.pValue.toFixed(3)}).`
+          : `The strongest cluster found is not significant (p = ${res.pValue.toFixed(3)}). Treat it as noise.`,
+      };
+    },
+  },
+
+  {
+    id: 'nni',
+    name: 'Clustering test (nearest neighbour)',
+    group: 'Outbreak & epidemiology',
+    description: 'Clark–Evans index: are these points clustered, random, or evenly spread?',
+    params: [
+      { key: 'points', label: 'Point layer', type: 'layer', kinds: ['point'] },
+      { key: 'boundary', label: 'Study area', type: 'layer', kinds: ['polygon'], optional: true,
+        hint: 'Leave blank to use the convex hull of the points.' },
+    ],
+    run(ctx) {
+      const res = nearestNeighbourIndex(ctx.layer('points'), ctx.maybeLayer('boundary'));
+      return {
+        stats: [
+          ['Points', String(res.n)],
+          ['Study area', `${fmt(res.areaKm2)} km²`],
+          ['Mean nearest neighbour', metresLabel(res.observed)],
+          ['Expected if random', metresLabel(res.expected)],
+          ['Index R', fmt(res.ratio, 3)],
+          ['z-score', fmt(res.z, 3)],
+          ['p-value', res.p < 0.0001 ? '< 0.0001' : res.p.toFixed(4)],
+          ['Verdict', res.verdict],
+        ],
+        message: `R = ${fmt(res.ratio, 2)}. Below 1 means clustered, 1 means random, above 1 means dispersed.`,
+      };
+    },
+  },
+
+  {
+    id: 'exposure',
+    name: 'Exposure rings from an origin',
+    group: 'Outbreak & epidemiology',
+    description: 'Distance bands around a suspected origin, counting what falls in each.',
+    params: [
+      { key: 'origin', label: 'Origin point', type: 'layer', kinds: ['point'],
+        hint: 'Uses the first point in the layer — digitize a single point for this.' },
+      { key: 'exposed', label: 'Layer to count', type: 'layer', kinds: ['point'],
+        hint: 'Population points, households, facilities.' },
+      { key: 'weightField', label: 'Weight field', type: 'field', from: 'exposed', numeric: true, optional: true },
+      { key: 'radii', label: 'Ring distances (m)', type: 'text', default: '250, 500, 1000, 2000' },
+    ],
+    run(ctx) {
+      const originLayer = ctx.layer('origin');
+      const first = originLayer.features[0];
+      const p = first ? repPoint(first) : null;
+      if (!p) throw new Error('The origin layer has no usable point.');
+
+      const radii = ctx.str('radii').split(/[,;\s]+/).map(Number).filter((n) => n > 0);
+      if (!radii.length) throw new Error('Enter at least one ring distance.');
+
+      const res = exposureRings(p, radii, ctx.layer('exposed'), ctx.field('weightField'));
+      const rows: [string, string][] = res.rings.features.map((f) => {
+        const q = f.properties as Record<string, unknown>;
+        return [String(q.label), `${fmt(Number(q.exposed_in_band), 0)} (${fmt(Number(q.density_per_km2), 1)}/km²)`];
+      });
+
+      return {
+        layers: [{
+          name: `Exposure rings — ${ctx.layerName('exposed')}`,
+          data: res.rings,
+          style: { classField: 'band_index', classRamp: 'heat', fillOpacity: 0.4, weight: 1.2, labelField: 'label' },
+        }],
+        stats: [['Total within outermost ring', fmt(res.totalExposed, 0)], ...rows],
+      };
+    },
+  },
+
+  {
+    id: 'diffusion',
+    name: 'Spread simulation along roads',
+    group: 'Outbreak & epidemiology',
+    description: 'How far a front travelling along the street network reaches per day from an origin.',
+    params: [
+      { key: 'origin', label: 'Origin point', type: 'layer', kinds: ['point'] },
+      { key: 'roads', label: 'Road layer', type: 'layer', kinds: ['line'] },
+      { key: 'rate', label: 'Spread rate (km per day)', type: 'number', default: 1.5, min: 0.05, step: 0.1 },
+      { key: 'days', label: 'Days to simulate', type: 'number', default: 5, min: 1, max: 30, step: 1 },
+      { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 300, min: 40, step: 50 },
+    ],
+    run(ctx) {
+      const originLayer = ctx.layer('origin');
+      const first = originLayer.features[0];
+      const p = first ? repPoint(first) : null;
+      if (!p) throw new Error('The origin layer has no usable point.');
+
+      ctx.progress('Building road graph…');
+      const graph = new RoadGraph(ctx.layer('roads'), 'walk');
+      if (!graph.size) throw new Error('The road layer produced no routable segments.');
+
+      const node = graph.nearestNode(p, 5000);
+      if (node < 0) throw new Error('The origin is not near any road in that layer.');
+
+      const { id: componentId, sizes } = graph.components();
+      const originComponent = sizes[componentId[node]] ?? 0;
+      const share = originComponent / graph.size;
+      if (share < 0.02 && originComponent < 50) {
+        throw new Error(
+          `The origin sits in an isolated fragment of the network (${originComponent} of ${graph.size} nodes). ` +
+          'The road layer is not properly connected there, so a front cannot propagate. ' +
+          'Download a complete road network for the area, or move the origin onto the main network.');
+      }
+
+      ctx.progress('Propagating…');
+      const { dist } = graph.dijkstra([node]);
+
+      const days = Math.round(ctx.num('days'));
+      const perDay = ctx.num('rate') * 1000;
+      const limits = Array.from({ length: days }, (_, i) => (i + 1) * perDay);
+
+      const bands = networkBands(
+        graph, dist, limits, ctx.num('smoothing'), 'len',
+        (limit, lower, index, count) => ({
+          day: index + 1,
+          band_index: count - 1 - index, // day 1 is the hottest
+          band_count: count,
+          from_m: Math.round(lower),
+          to_m: Math.round(limit),
+          label: `Day ${index + 1}`,
+        }),
+      );
+      if (!bands.length) throw new Error('Nothing was reached — check that the origin sits on the road network.');
+
+      let reached = 0;
+      for (let i = 0; i < dist.length; i++) if (Number.isFinite(dist[i])) reached++;
+
+      return {
+        layers: [{
+          name: `Spread from origin — ${days} days`,
+          data: fc(bands),
+          style: { classField: 'band_index', classRamp: 'heat', fillOpacity: 0.5, weight: 0.9, labelField: 'label' },
+        }],
+        stats: [
+          ['Spread rate', `${fmt(ctx.num('rate'), 2)} km/day`],
+          ['Days simulated', String(days)],
+          ['Furthest reach', metresLabel(limits[limits.length - 1])],
+          ['Network nodes', graph.size.toLocaleString()],
+          ['Origin component', `${originComponent.toLocaleString()} nodes (${fmt(share * 100)}%)`],
+          ['Nodes reached', `${reached.toLocaleString()} (${fmt((reached / graph.size) * 100)}%)`],
+        ],
+        message: 'A constant-rate front along the network — a geometric model, not an epidemiological one. It says nothing about transmission, immunity or intervention.',
       };
     },
   },

@@ -54,41 +54,18 @@ export function serviceArea(
   let reached = 0;
   for (let i = 0; i < cost.length; i++) if (Number.isFinite(cost[i])) reached++;
 
-  // Cumulative polygon per break, smallest first.
-  const cumulative: (Feature | null)[] = [];
-  for (const minutes of ascending) {
-    cumulative.push(reachablePolygon(graph, cost, minutes * 60, smoothingMetres));
-  }
-
-  // Difference each band against the one inside it so bands do not overlap.
-  const bands: Feature[] = [];
-  for (let i = ascending.length - 1; i >= 0; i--) {
-    const outer = cumulative[i];
-    if (!outer) continue;
-    let ring: Feature | null = outer;
-    const inner = i > 0 ? cumulative[i - 1] : null;
-    if (inner) {
-      try {
-        ring = turf.difference(turf.featureCollection([outer, inner] as never)) as Feature | null;
-      } catch { ring = outer; }
-    }
-    if (!ring || !ring.geometry) continue;
-
-    const lower = i > 0 ? ascending[i - 1] : 0;
-    ring.properties = {
-      minutes: ascending[i],
-      from_minutes: lower,
-      band_index: i,
-      band_count: ascending.length,
+  const bands = networkBands(
+    graph, cost, ascending.map((m) => m * 60), smoothingMetres, 'cost',
+    (limit, lower, index, count) => ({
+      minutes: Math.round(limit / 60),
+      from_minutes: Math.round(lower / 60),
+      band_index: index,
+      band_count: count,
       mode,
-      label: lower > 0 ? `${lower}–${ascending[i]} min` : `0–${ascending[i]} min`,
+      label: lower > 0 ? `${Math.round(lower / 60)}–${Math.round(limit / 60)} min` : `0–${Math.round(limit / 60)} min`,
       travel: mode === 'drive' ? 'Drive time' : 'Walk time',
-    };
-    bands.push(ring);
-  }
-
-  // Outermost first so the renderer paints inner bands on top.
-  bands.reverse();
+    }),
+  );
 
   return {
     bands: fc(bands),
@@ -99,13 +76,47 @@ export function serviceArea(
 }
 
 /**
- * Line work reachable within `limitSec`, buffered and dissolved into one polygon.
+ * Nested bands over any per-node cost array — travel seconds for an isochrone,
+ * network metres for a diffusion front. `limits` must ascend; the result is
+ * ordered outermost-first so a renderer paints inner bands on top.
+ */
+export function networkBands(
+  graph: RoadGraph,
+  costs: Float64Array,
+  limits: number[],
+  smoothingMetres: number,
+  metric: 'cost' | 'len',
+  props: (limit: number, lower: number, index: number, count: number) => Record<string, unknown>,
+): Feature[] {
+  const cumulative = limits.map((l) => reachablePolygon(graph, costs, l, smoothingMetres, metric));
+  const bands: Feature[] = [];
+
+  for (let i = limits.length - 1; i >= 0; i--) {
+    const outer = cumulative[i];
+    if (!outer) continue;
+    let ring: Feature | null = outer;
+    const inner = i > 0 ? cumulative[i - 1] : null;
+    if (inner) {
+      try { ring = turf.difference(turf.featureCollection([outer, inner] as never)) as Feature | null; }
+      catch { ring = outer; }
+    }
+    if (!ring?.geometry) continue;
+    ring.properties = props(limits[i], i > 0 ? limits[i - 1] : 0, i, limits.length);
+    bands.push(ring);
+  }
+  bands.reverse();
+  return bands;
+}
+
+/**
+ * Line work reachable within `limit`, buffered and dissolved into one polygon.
  */
 function reachablePolygon(
   graph: RoadGraph,
   cost: Float64Array,
   limitSec: number,
   smoothingMetres: number,
+  metric: 'cost' | 'len' = 'cost',
 ): Feature | null {
   const segments: Position[][] = [];
   const seen = new Set<number>();
@@ -126,8 +137,9 @@ function reachablePolygon(
 
       // Budget runs out part-way along this edge — walk as far as it reaches.
       const remaining = limitSec - cu;
-      if (remaining <= 0 || e.cost <= 0) continue;
-      const f = Math.min(1, remaining / e.cost);
+      const step = metric === 'len' ? e.len : e.cost;
+      if (remaining <= 0 || step <= 0) continue;
+      const f = Math.min(1, remaining / step);
       if (f < 0.02) continue;
       const a = graph.nodes[u];
       const b = graph.nodes[e.to];

@@ -11,6 +11,8 @@ import {
   OSM_PRESETS, bboxAreaKm2, fetchOsm, searchPlace, tidyProperties,
   type BBox, type OsmPreset,
 } from './io/osm';
+import { selectWithin } from './analysis/outbreak';
+import { bboxOf } from './util';
 import { nearestFacility } from './analysis/tools';
 import { renderToolbox } from './ui/toolbox';
 import { Digitizer, type DrawShape } from './map/digitize';
@@ -30,6 +32,7 @@ let probeActive = false;
 store.subscribe(() => {
   renderLayerList();
   renderDigitizeTargets();
+  renderExtentOptions();
   renderLayerSelects();
   renderSymbology();
   renderElementList();
@@ -307,7 +310,29 @@ function renderOsmPresets(): void {
 }
 renderOsmPresets();
 
+const osmExtent = document.getElementById('osm-extent') as HTMLSelectElement;
+
+/** Keep the extent dropdown listing every polygon layer that could bound a download. */
+function renderExtentOptions(): void {
+  const prev = osmExtent.value;
+  const polys = store.layers.filter((l) => l.kind === 'polygon' || l.kind === 'mixed');
+  osmExtent.innerHTML =
+    '<option value="view">Current map view</option>' +
+    polys.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+  if (prev && [...osmExtent.options].some((o) => o.value === prev)) osmExtent.value = prev;
+}
+
+/** The polygon layer bounding the download, or null when using the viewport. */
+function extentLayer(): ReturnType<typeof store.layer> {
+  return osmExtent.value === 'view' ? undefined : store.layer(osmExtent.value);
+}
+
 function currentBBox(): BBox {
+  const chosen = extentLayer();
+  if (chosen && chosen.data.features.length) {
+    const [west, south, east, north] = bboxOf(chosen.data);
+    if (Number.isFinite(west)) return { south, west, north, east };
+  }
   const b = mapView.map.getBounds();
   return { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
 }
@@ -315,7 +340,13 @@ function currentBBox(): BBox {
 function updateAreaBadge(): void {
   const el = document.getElementById('osm-area');
   if (!el) return;
+  const chosen = extentLayer();
   const km2 = bboxAreaKm2(currentBBox());
+  if (chosen) {
+    el.textContent = `${fmt(km2, 0)} km² — ${chosen.name}`;
+    el.style.color = km2 > 2500 ? 'var(--warn)' : 'var(--accent)';
+    return;
+  }
   if (km2 > 10000) {
     el.textContent = 'zoom in to download';
     el.style.color = 'var(--warn)';
@@ -363,6 +394,9 @@ async function doPlaceSearch(): Promise<void> {
 document.getElementById('place-go')!.addEventListener('click', () => void doPlaceSearch());
 placeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') void doPlaceSearch(); });
 
+const clipToShape = document.getElementById('osm-clip') as HTMLInputElement;
+osmExtent.addEventListener('change', updateAreaBadge);
+
 document.getElementById('osm-fetch')!.addEventListener('click', async () => {
   const presets = OSM_PRESETS.filter((p) => selectedPresets.has(p.id));
   if (!presets.length) { toast('Tick at least one data type.', 'warn'); return; }
@@ -385,9 +419,22 @@ document.getElementById('osm-fetch')!.addEventListener('click', async () => {
         const raw = await fetchOsm(preset, bbox, {
           onProgress: (m) => busy(true, `${preset.label}: ${m}`),
         });
-        const data = tidyProperties(raw, { source: 'OpenStreetMap contributors (ODbL)' });
-        if (!data.features.length) { toast(`No ${preset.label.toLowerCase()} found in this view.`, 'warn'); continue; }
-        const layer = store.addLayer(preset.label, data, 'osm', { style: styleForPreset(preset) as never });
+        let data = tidyProperties(raw, { source: 'OpenStreetMap contributors (ODbL)' });
+
+        // When the extent came from a drawn shape, the bounding box is only an
+        // approximation of it — clip back to the shape itself.
+        const shape = extentLayer();
+        if (shape && clipToShape.checked && preset.centroid) {
+          const before = data.features.length;
+          data = selectWithin(data, shape.data);
+          if (before !== data.features.length) {
+            toast(`${preset.label}: ${before - data.features.length} outside the shape discarded.`);
+          }
+        }
+
+        if (!data.features.length) { toast(`No ${preset.label.toLowerCase()} found in that extent.`, 'warn'); continue; }
+        const suffix = shape ? ` (${shape.name})` : '';
+        const layer = store.addLayer(preset.label + suffix, data, 'osm', { style: styleForPreset(preset) as never });
         added++;
         toast(`${layer.name}: ${data.features.length} features.`);
         mapView.render();

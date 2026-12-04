@@ -242,6 +242,38 @@ function streetGrid(): Feature[] {
   return out;
 }
 
+/** Insert intermediate vertices so long arterial spans can meet the lattice. */
+function densify(coords: [number, number][], stepDeg = 0.004): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [x1, y1] = coords[i];
+    const [x2, y2] = coords[i + 1];
+    const span = Math.hypot(x2 - x1, y2 - y1);
+    const n = Math.max(1, Math.ceil(span / stepDeg));
+    for (let k = 0; k < n; k++) {
+      out.push([x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n]);
+    }
+  }
+  out.push(coords[coords.length - 1]);
+  return out;
+}
+
+/** Move a coordinate onto the nearest lattice node when it is close enough. */
+function snapToLattice(p: [number, number]): [number, number] {
+  const minLon = 74.165, minLat = 31.355;
+  const stepLon = 0.0072, stepLat = 0.0064;
+  const jitter = 0.0011;
+
+  const i = Math.round((p[0] - minLon) / stepLon);
+  const j = Math.round((p[1] - minLat) / stepLat);
+  const node: [number, number] = [
+    minLon + i * stepLon + wobble(i, j) * jitter,
+    minLat + j * stepLat + wobble(j, i) * jitter,
+  ];
+  const away = Math.hypot(node[0] - p[0], node[1] - p[1]);
+  return away < stepLon * 0.5 ? node : p;
+}
+
 /* ------------------------- builder ------------------------- */
 
 export interface DemoLayer {
@@ -257,9 +289,12 @@ export function demoLayers(): DemoLayer[] {
   const hospitals = collection(HOSPITALS.map((r) => point(r, { ...base, category: 'Hospital' })));
   const food = collection(FASTFOOD.map((r) => point(r, { ...base, category: 'Fast food cluster' })));
 
+  // Arterial vertices rarely coincide with lattice nodes, which would leave the
+  // two sets of roads as separate components that cannot route between them.
+  // Snapping each arterial vertex onto a nearby lattice node stitches them.
   const arterials = ROADS.map(([name, cls, coords]) => ({
     type: 'Feature',
-    geometry: { type: 'LineString', coordinates: coords },
+    geometry: { type: 'LineString', coordinates: densify(coords).map(snapToLattice) },
     properties: { name, highway: cls, synthetic: false, ...base },
   } as Feature));
   const roads = collection([...arterials, ...streetGrid()]);

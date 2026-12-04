@@ -159,6 +159,34 @@ export class RoadGraph {
     return { cost, from, prev, dist };
   }
 
+  /**
+   * Connected components of the network. Routing can only ever reach nodes in
+   * the same component as its origin, so a caller that lands in an isolated
+   * fragment needs to be told rather than handed an empty result.
+   */
+  components(): { id: Int32Array; sizes: number[] } {
+    const id = new Int32Array(this.nodes.length).fill(-1);
+    const sizes: number[] = [];
+    const stack: number[] = [];
+
+    for (let start = 0; start < this.nodes.length; start++) {
+      if (id[start] !== -1) continue;
+      const c = sizes.length;
+      let size = 0;
+      stack.push(start);
+      id[start] = c;
+      while (stack.length) {
+        const node = stack.pop()!;
+        size++;
+        for (const e of this.adj[node]) {
+          if (id[e.to] === -1) { id[e.to] = c; stack.push(e.to); }
+        }
+      }
+      sizes.push(size);
+    }
+    return { id, sizes };
+  }
+
   /** Walk the shortest-path tree back from a node to its source. */
   pathFrom(node: number, prev: Int32Array): Position[] {
     const out: Position[] = [];

@@ -94,9 +94,14 @@
               <span class="hint" id="osm-area">—</span>
             </div>
             <div id="osm-presets" class="osm-grid"></div>
-            <label class="check-row" style="margin-top:8px;">
-              <input type="checkbox" id="osm-use-view" checked />
-              <span>Use current map view as the extent</span>
+            <label style="margin-top:10px;">Extent
+              <select id="osm-extent" class="control">
+                <option value="view">Current map view</option>
+              </select>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="osm-clip" checked />
+              <span>Clip results to the shape</span>
             </label>
             <button id="osm-fetch" class="btn primary">Download selected layers</button>
             <p class="note" id="osm-note" style="margin-top:8px;">
