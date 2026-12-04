@@ -588,6 +588,104 @@ export class LayoutComposer {
     store.emit();
   }
 
+
+  /**
+   * Rasterise a map frame by hand.
+   *
+   * html2canvas cannot reliably reproduce Leaflet's panes: they are positioned
+   * with CSS transforms, and both the SVG overlay and the canvas renderer come
+   * out missing, which left exports showing the basemap and none of the data.
+   * Compositing the tiles and the renderer's canvas directly is exact.
+   */
+  private async snapshotFrame(el: LayoutElement, scale: number): Promise<string | null> {
+    const mount = this.page.querySelector<HTMLElement>(`.el[data-id="${el.id}"] .frame-map`);
+    if (!mount) return null;
+
+    const rect = mount.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(rect.width * scale);
+    canvas.height = Math.round(rect.height * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, rect.width, rect.height);
+    ctx.clip();
+
+    // Basemap tiles, each already positioned by Leaflet.
+    mount.querySelectorAll<HTMLImageElement>('img.leaflet-tile').forEach((tile) => {
+      if (!tile.complete || tile.naturalWidth === 0) return;
+      const r = tile.getBoundingClientRect();
+      const opacity = Number(getComputedStyle(tile).opacity || '1');
+      if (opacity <= 0.01) return;
+      ctx.globalAlpha = opacity;
+      try { ctx.drawImage(tile, r.left - rect.left, r.top - rect.top, r.width, r.height); }
+      catch { /* a tainted tile cannot be drawn; skip it */ }
+    });
+    ctx.globalAlpha = 1;
+
+    // Vector data drawn by the canvas renderer, where one is in use.
+    mount.querySelectorAll<HTMLCanvasElement>('canvas').forEach((layerCanvas) => {
+      const r = layerCanvas.getBoundingClientRect();
+      try { ctx.drawImage(layerCanvas, r.left - rect.left, r.top - rect.top, r.width, r.height); }
+      catch { /* skip */ }
+    });
+
+    // Vector data drawn by the SVG renderer, which is Leaflet's default and
+    // what these frames use. Serialising the pane and drawing it as an image
+    // reproduces it exactly, transform and all.
+    for (const svg of Array.from(mount.querySelectorAll('svg'))) {
+      const r = svg.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      try {
+        const clone = svg.cloneNode(true) as SVGSVGElement;
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        clone.setAttribute('width', String(r.width));
+        clone.setAttribute('height', String(r.height));
+        const xml = new XMLSerializer().serializeToString(clone);
+        const img = await loadImage('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml));
+        ctx.drawImage(img, r.left - rect.left, r.top - rect.top, r.width, r.height);
+      } catch { /* a pane that will not serialise is skipped rather than fatal */ }
+    }
+
+    ctx.restore();
+    try { return canvas.toDataURL('image/png'); } catch { return null; }
+  }
+
+  /** Swap every map frame for a flat image, returning a function that restores them. */
+  private async freezeFrames(scale: number): Promise<() => void> {
+    const restores: Array<() => void> = [];
+
+    for (const el of store.elements) {
+      if (el.kind !== 'map' && el.kind !== 'inset') continue;
+      const mount = this.page.querySelector<HTMLElement>(`.el[data-id="${el.id}"] .frame-map`);
+      if (!mount) continue;
+
+      const dataUrl = await this.snapshotFrame(el, scale);
+      if (!dataUrl) continue;
+
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:fill;';
+      mount.parentElement?.appendChild(img);
+      const previous = mount.style.visibility;
+      mount.style.visibility = 'hidden';
+
+      restores.push(() => {
+        img.remove();
+        mount.style.visibility = previous;
+      });
+    }
+
+    return () => restores.forEach((fn) => fn());
+  }
+
   /* ---------------- export ---------------- */
 
   async exportImage(dpi: number, format: 'png' | 'pdf'): Promise<void> {
@@ -599,6 +697,7 @@ export class LayoutComposer {
     await new Promise((r) => setTimeout(r, 450)); // let tiles settle
 
     const scale = dpi / 96;
+    const thaw = await this.freezeFrames(Math.min(4, Math.max(1, scale)));
     const canvas = await html2canvas(this.page, {
       scale,
       backgroundColor: '#ffffff',
@@ -611,6 +710,7 @@ export class LayoutComposer {
       windowHeight: this.page.offsetHeight,
     });
 
+    thaw();
     this.setZoom(prevZoom);
     store.selectedElementId = prevSelected;
     this.render();
@@ -648,9 +748,11 @@ export class LayoutComposer {
       const node = this.page.querySelector<HTMLElement>(`.el[data-id="${el.id}"] .el-content`);
       if (!node) continue;
       if (el.kind === 'map' || el.kind === 'inset') {
-        const c = await html2canvas(node, { scale: 2, useCORS: true, logging: false, backgroundColor: null });
-        parts.push(`<image x="${el.x}" y="${el.y}" width="${el.w}" height="${el.h}"
-          href="${c.toDataURL('image/png')}" preserveAspectRatio="none"/>`);
+        const dataUrl = await this.snapshotFrame(el, 2);
+        if (dataUrl) {
+          parts.push(`<image x="${el.x}" y="${el.y}" width="${el.w}" height="${el.h}"
+            href="${dataUrl}" preserveAspectRatio="none"/>`);
+        }
       } else {
         const safe = node.innerHTML.replace(/&nbsp;/g, '&#160;');
         parts.push(`<foreignObject x="${el.x}" y="${el.y}" width="${el.w}" height="${el.h}">
@@ -714,6 +816,16 @@ export class LayoutComposer {
       }
     }
   }
+}
+
+/** Promise-wrapped image load, so a serialised SVG can be drawn to a canvas. */
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image failed to load'));
+    img.src = src;
+  });
 }
 
 function niceRound(m: number): number {

@@ -92,7 +92,9 @@ Each element exposes its own properties. Text elements carry twelve fonts, size 
 
 Map frames open on whatever the Map tab is looking at, not a fixed location. Select a frame to pan it; **Ctrl + scroll** (or pinch on a trackpad) zooms it, while a bare scroll moves the page so a stray gesture cannot silently rescale your map.
 
-**Export** — PNG at 96/150/300/600 dpi, PDF at true page size, or SVG (map frames embedded as raster). Projects save to a `.healthgis` file that restores layers, styling, page setup and every layout element.
+**Export** — PNG at 96/150/300/600 dpi, PDF at true page size, or SVG (map frames embedded as raster).
+
+Map frames are rasterised by compositing their tiles and vector panes onto a canvas directly, rather than left to the page-capture library. That library cannot reproduce Leaflet's panes — they are positioned with CSS transforms, and both the SVG overlay and the canvas renderer come out missing — which produced exports showing the basemap and none of the data. Projects save to a `.healthgis` file that restores layers, styling, page setup and every layout element.
 
 ---
 
