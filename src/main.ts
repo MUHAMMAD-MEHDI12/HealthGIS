@@ -97,6 +97,12 @@ document.querySelectorAll<HTMLButtonElement>('.panel-tabs button').forEach((btn)
 /* Layer list                                                          */
 /* ------------------------------------------------------------------ */
 
+/** The colour a layer actually draws with — stroke when it has no visible fill. */
+function swatchColour(l: Layer): string {
+  if (l.kind === 'line' || l.style.fillOpacity < 0.05) return l.style.color;
+  return l.style.fillColor;
+}
+
 function renderLayerList(): void {
   const host = document.getElementById('layer-list')!;
   if (!store.layers.length) {
@@ -107,7 +113,7 @@ function renderLayerList(): void {
   host.innerHTML = store.layers.map((l) => `
     <li class="layer-item${store.selectedLayerId === l.id ? ' selected' : ''}" data-id="${l.id}" draggable="true">
       <span class="layer-vis" data-act="vis">${l.visible ? '&#9679;' : '&#9675;'}</span>
-      <span class="layer-swatch" style="background:${l.style.fillColor}"></span>
+      <span class="layer-swatch" style="background:${swatchColour(l)}"></span>
       <span class="layer-name" title="${escapeHtml(l.name)}">${escapeHtml(l.name)}</span>
       <span class="layer-count">${l.data.features.length}</span>
       <button class="layer-del" data-act="del" title="Remove layer">&times;</button>
@@ -473,21 +479,28 @@ document.getElementById('osm-fetch')!.addEventListener('click', async () => {
   }
 });
 
-/** Sensible cartography per OSM layer type, so downloads land looking right. */
+/**
+ * Cartography per OSM layer type.
+ *
+ * Every downloaded layer has to be obviously present the moment it arrives.
+ * Muted styling reads well under analysis bands but is indistinguishable from
+ * the basemap underneath — a road network drawn pale grey over a topographic
+ * map looks like nothing downloaded at all.
+ */
 function styleForPreset(p: OsmPreset): Record<string, unknown> {
   switch (p.id) {
-    case 'hospitals':   return { color: '#ffffff', fillColor: '#2f6b1f', weight: 1.6, radius: 5, fillOpacity: 1 };
-    case 'clinics':     return { color: '#ffffff', fillColor: '#1d7fa8', weight: 1.3, radius: 4, fillOpacity: 1 };
-    case 'pharmacies':  return { color: '#ffffff', fillColor: '#7c3aed', weight: 1.2, radius: 3.4, fillOpacity: 1 };
-    case 'schools':     return { color: '#ffffff', fillColor: '#b45309', weight: 1.2, radius: 3.6, fillOpacity: 1 };
-    case 'fastfood':    return { color: '#ffffff', fillColor: '#d97706', weight: 1.2, radius: 3.4, fillOpacity: 1 };
-    case 'restaurants': return { color: '#ffffff', fillColor: '#be123c', weight: 1.2, radius: 3.2, fillOpacity: 1 };
-    case 'roads_drive':
-    case 'roads_walk':  return { color: '#8c959d', weight: 1.1, opacity: 0.85, fillOpacity: 0 };
-    case 'buildings':   return { color: '#b9b2a6', fillColor: '#d9d2c6', weight: 0.3, fillOpacity: 0.7 };
-    case 'landuse_residential': return { color: '#c7bfae', fillColor: '#efe9dc', weight: 0.6, fillOpacity: 0.6 };
-    case 'admin':       return { color: '#5b666f', weight: 1.6, fillOpacity: 0, dashArray: '6 4' };
-    case 'water':       return { color: '#7fb4d6', fillColor: '#bcdcf0', weight: 0.8, fillOpacity: 0.8 };
+    case 'hospitals':   return { color: '#ffffff', fillColor: '#15803d', weight: 1.8, radius: 6, fillOpacity: 1 };
+    case 'clinics':     return { color: '#ffffff', fillColor: '#0891b2', weight: 1.4, radius: 4.5, fillOpacity: 1 };
+    case 'pharmacies':  return { color: '#ffffff', fillColor: '#7c3aed', weight: 1.3, radius: 4, fillOpacity: 1 };
+    case 'schools':     return { color: '#ffffff', fillColor: '#b45309', weight: 1.3, radius: 4.2, fillOpacity: 1 };
+    case 'fastfood':    return { color: '#ffffff', fillColor: '#ea580c', weight: 1.3, radius: 4, fillOpacity: 1 };
+    case 'restaurants': return { color: '#ffffff', fillColor: '#be123c', weight: 1.3, radius: 3.8, fillOpacity: 1 };
+    case 'roads_drive': return { color: '#2563eb', weight: 1.5, opacity: 0.9, fillOpacity: 0 };
+    case 'roads_walk':  return { color: '#7c3aed', weight: 1.3, opacity: 0.9, fillOpacity: 0 };
+    case 'buildings':   return { color: '#92400e', fillColor: '#d97706', weight: 0.4, fillOpacity: 0.55 };
+    case 'landuse_residential': return { color: '#a16207', fillColor: '#fbbf24', weight: 0.8, fillOpacity: 0.3 };
+    case 'admin':       return { color: '#1f2937', weight: 2, fillOpacity: 0, dashArray: '7 4' };
+    case 'water':       return { color: '#0369a1', fillColor: '#38bdf8', weight: 1.2, fillOpacity: 0.65 };
     default:            return {};
   }
 }

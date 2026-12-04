@@ -328,18 +328,18 @@ export function demoLayers(): DemoLayer[] {
     {
       name: 'Road network (demo)',
       data: roads,
-      style: { color: '#9aa3ab', weight: 1.3, opacity: 0.9, fillOpacity: 0 },
+      style: { color: '#2563eb', weight: 1.3, opacity: 0.85, fillOpacity: 0 },
     },
     {
       name: 'Analysis zones (demo)',
       data: zones,
-      style: { color: '#7c8893', weight: 1, fillOpacity: 0, dashArray: '4 3' },
+      style: { color: '#4b5563', weight: 1.2, fillOpacity: 0, dashArray: '5 3' },
       visible: false,
     },
     {
       name: 'Study area (demo)',
       data: district,
-      style: { color: '#5b666f', weight: 1.6, fillColor: '#ffffff', fillOpacity: 0.05, dashArray: '6 4' },
+      style: { color: '#1f2937', weight: 1.8, fillColor: '#ffffff', fillOpacity: 0.04, dashArray: '7 4' },
     },
   ];
 }
