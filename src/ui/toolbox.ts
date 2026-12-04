@@ -136,7 +136,7 @@ function openToolDialog(tool: Tool, hooks: ToolboxHooks): void {
 
     try {
       const ctx = makeContext(values, busyMessage);
-      const output = tool.run(ctx);
+      const output = await tool.run(ctx);
       hooks.onRun(tool, output);
     } catch (err) {
       hooks.onError((err as Error).message);

@@ -10,7 +10,7 @@ import {
   assignCasesToSources, exposureRings, nearestNeighbourIndex,
   selectWithin, spatialScan, thiessen,
 } from './outbreak';
-import { networkBands } from './tools';
+import { runInWorker } from './runner';
 import { fc, fmt, haversine, metresLabel, repPoint } from '../util';
 
 /* ------------------------------------------------------------------ */
@@ -49,7 +49,8 @@ export interface Tool {
   group: string;
   description: string;
   params: Param[];
-  run(ctx: ToolContext): ToolOutput;
+  /** May be async: the heavy network tools hand their work to a worker. */
+  run(ctx: ToolContext): ToolOutput | Promise<ToolOutput>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -105,11 +106,22 @@ export const TOOLS: Tool[] = [
       { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 400, min: 40, step: 50,
         hint: 'How far either side of a reachable road the band extends.' },
     ],
-    run(ctx) {
+    async run(ctx) {
       const breaks = ctx.str('breaks').split(/[,;\s]+/).map(Number).filter((n) => n > 0);
       if (!breaks.length) throw new Error('Enter at least one time break, for example 5, 10, 15.');
       const mode = ctx.str('mode') as TravelMode;
-      const res = serviceArea(ctx.layer('facilities'), ctx.layer('roads'), breaks, mode, ctx.num('smoothing'));
+
+      const res = await runInWorker<{
+        bands: FeatureCollection; reachedNodes: number; totalNodes: number; unreachedFacilities: number;
+      }>({
+        kind: 'serviceArea',
+        facilities: ctx.layer('facilities'),
+        roads: ctx.layer('roads'),
+        breaks,
+        mode,
+        smoothing: ctx.num('smoothing'),
+      }, ctx.progress);
+
       if (!res.bands.features.length) throw new Error('No service area could be built — the network may be too sparse.');
 
       return {
@@ -144,78 +156,23 @@ export const TOOLS: Tool[] = [
       { key: 'nameField', label: 'Facility name field', type: 'field', from: 'facilities', optional: true },
       { key: 'routes', label: 'Also output route lines', type: 'boolean', default: true },
     ],
-    run(ctx) {
+    async run(ctx) {
       const origins = ctx.layer('origins');
-      const facilities = ctx.layer('facilities');
       const mode = ctx.str('mode') as TravelMode;
-      const nameField = ctx.field('nameField');
 
-      ctx.progress('Building road graph…');
-      const graph = new RoadGraph(ctx.layer('roads'), mode);
-      if (!graph.size) throw new Error('The road layer produced no routable segments.');
+      const res = await runInWorker<{
+        points: Feature[]; routes: Feature[]; unreachable: number; times: number[];
+      }>({
+        kind: 'networkNearest',
+        origins,
+        facilities: ctx.layer('facilities'),
+        roads: ctx.layer('roads'),
+        mode,
+        nameField: ctx.field('nameField'),
+        routes: ctx.bool('routes'),
+      }, ctx.progress);
 
-      const sourceNodes: number[] = [];
-      const sourceFeatures: Feature[] = [];
-      for (const f of facilities.features) {
-        const p = repPoint(f);
-        if (!p) continue;
-        const n = graph.nearestNode(p);
-        if (n < 0) continue;
-        sourceNodes.push(n);
-        sourceFeatures.push(f);
-      }
-      if (!sourceNodes.length) throw new Error('No facility could be snapped to the road network.');
-
-      ctx.progress('Routing…');
-      const { cost, from, prev, dist } = graph.dijkstra(sourceNodes);
-
-      const points: Feature[] = [];
-      const routes: Feature[] = [];
-      let unreachable = 0;
-      const times: number[] = [];
-
-      for (const f of origins.features) {
-        const p = repPoint(f);
-        if (!p) continue;
-        const node = graph.nearestNode(p, 3000);
-        const reachable = node >= 0 && Number.isFinite(cost[node]);
-        if (!reachable) unreachable++;
-
-        const sourceIdx = reachable ? from[node] : -1;
-        const facility = sourceIdx >= 0 ? sourceFeatures[sourceIdx] : null;
-        const facilityName = facility
-          ? String(((facility.properties ?? {}) as Record<string, unknown>)[nameField ?? 'name'] ?? 'Unnamed')
-          : null;
-        const minutes = reachable ? cost[node] / 60 : null;
-        if (minutes !== null) times.push(minutes);
-
-        points.push({
-          type: 'Feature',
-          geometry: f.geometry,
-          properties: {
-            ...(f.properties ?? {}),
-            nearest_facility: facilityName,
-            travel_minutes: minutes === null ? null : Number(minutes.toFixed(2)),
-            network_m: reachable ? Math.round(dist[node]) : null,
-            mode,
-          },
-        } as Feature);
-
-        if (reachable && ctx.bool('routes')) {
-          const path = graph.pathFrom(node, prev);
-          if (path.length > 1) {
-            routes.push({
-              type: 'Feature',
-              geometry: { type: 'LineString', coordinates: path },
-              properties: {
-                nearest_facility: facilityName,
-                travel_minutes: Number((minutes ?? 0).toFixed(2)),
-                network_m: Math.round(dist[node]),
-              },
-            } as Feature);
-          }
-        }
-      }
+      const { points, routes, unreachable, times } = res;
 
       times.sort((a, b) => a - b);
       const layers: ToolOutput['layers'] = [{
@@ -591,65 +548,44 @@ export const TOOLS: Tool[] = [
       { key: 'days', label: 'Days to simulate', type: 'number', default: 5, min: 1, max: 30, step: 1 },
       { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 300, min: 40, step: 50 },
     ],
-    run(ctx) {
+    async run(ctx) {
       const originLayer = ctx.layer('origin');
       const first = originLayer.features[0];
       const p = first ? repPoint(first) : null;
       if (!p) throw new Error('The origin layer has no usable point.');
 
-      ctx.progress('Building road graph…');
-      const graph = new RoadGraph(ctx.layer('roads'), 'walk');
-      if (!graph.size) throw new Error('The road layer produced no routable segments.');
-
-      const node = graph.nearestNode(p, 5000);
-      if (node < 0) throw new Error('The origin is not near any road in that layer.');
-
-      const { id: componentId, sizes } = graph.components();
-      const originComponent = sizes[componentId[node]] ?? 0;
-      const share = originComponent / graph.size;
-      if (share < 0.02 && originComponent < 50) {
-        throw new Error(
-          `The origin sits in an isolated fragment of the network (${originComponent} of ${graph.size} nodes). ` +
-          'The road layer is not properly connected there, so a front cannot propagate. ' +
-          'Download a complete road network for the area, or move the origin onto the main network.');
-      }
-
-      ctx.progress('Propagating…');
-      const { dist } = graph.dijkstra([node]);
-
       const days = Math.round(ctx.num('days'));
       const perDay = ctx.num('rate') * 1000;
-      const limits = Array.from({ length: days }, (_, i) => (i + 1) * perDay);
 
-      const bands = networkBands(
-        graph, dist, limits, ctx.num('smoothing'), 'len',
-        (limit, lower, index, count) => ({
-          day: index + 1,
-          band_index: count - 1 - index, // day 1 is the hottest
-          band_count: count,
-          from_m: Math.round(lower),
-          to_m: Math.round(limit),
-          label: `Day ${index + 1}`,
-        }),
-      );
+      const res = await runInWorker<{
+        bands: FeatureCollection; reached: number; size: number; originComponent: number; share: number;
+      }>({
+        kind: 'diffusion',
+        origin: p,
+        roads: ctx.layer('roads'),
+        perDay,
+        days,
+        smoothing: ctx.num('smoothing'),
+      }, ctx.progress);
+
+      const bands = res.bands.features;
       if (!bands.length) throw new Error('Nothing was reached — check that the origin sits on the road network.');
-
-      let reached = 0;
-      for (let i = 0; i < dist.length; i++) if (Number.isFinite(dist[i])) reached++;
+      const limits = Array.from({ length: days }, (_, i) => (i + 1) * perDay);
+      const { reached, size: graphSize, originComponent, share } = res;
 
       return {
         layers: [{
           name: `Spread from origin — ${days} days`,
-          data: fc(bands),
+          data: res.bands,
           style: { classField: 'band_index', classRamp: 'heat', fillOpacity: 0.5, weight: 0.9, labelField: 'label' },
         }],
         stats: [
           ['Spread rate', `${fmt(ctx.num('rate'), 2)} km/day`],
           ['Days simulated', String(days)],
           ['Furthest reach', metresLabel(limits[limits.length - 1])],
-          ['Network nodes', graph.size.toLocaleString()],
+          ['Network nodes', graphSize.toLocaleString()],
           ['Origin component', `${originComponent.toLocaleString()} nodes (${fmt(share * 100)}%)`],
-          ['Nodes reached', `${reached.toLocaleString()} (${fmt((reached / graph.size) * 100)}%)`],
+          ['Nodes reached', `${reached.toLocaleString()} (${fmt((reached / graphSize) * 100)}%)`],
         ],
         message: 'A constant-rate front along the network — a geometric model, not an epidemiological one. It says nothing about transmission, immunity or intervention.',
       };

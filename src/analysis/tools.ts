@@ -30,6 +30,7 @@ export function serviceArea(
   breaksMinutes: number[],
   mode: TravelMode,
   smoothingMetres = 400,
+  progress?: (m: string) => void,
 ): ServiceAreaResult {
   const graph = new RoadGraph(roads, mode);
   if (graph.size === 0) throw new Error('The road layer produced no routable segments.');
@@ -65,6 +66,7 @@ export function serviceArea(
       label: lower > 0 ? `${Math.round(lower / 60)}–${Math.round(limit / 60)} min` : `0–${Math.round(limit / 60)} min`,
       travel: mode === 'drive' ? 'Drive time' : 'Walk time',
     }),
+    progress,
   );
 
   return {
@@ -87,56 +89,81 @@ export function networkBands(
   smoothingMetres: number,
   metric: 'cost' | 'len',
   props: (limit: number, lower: number, index: number, count: number) => Record<string, unknown>,
+  progress?: (m: string) => void,
 ): Feature[] {
-  const cumulative = limits.map((l) => reachablePolygon(graph, costs, l, smoothingMetres, metric));
+  // Buffering is the expensive step, so each band buffers only the line work
+  // that is new to it and unions that onto what came before. Buffering every
+  // band's full extent instead repeats the innermost work once per band.
   const bands: Feature[] = [];
+  let cumulative: Feature | null = null;
 
-  for (let i = limits.length - 1; i >= 0; i--) {
-    const outer = cumulative[i];
-    if (!outer) continue;
-    let ring: Feature | null = outer;
-    const inner = i > 0 ? cumulative[i - 1] : null;
-    if (inner) {
-      try { ring = turf.difference(turf.featureCollection([outer, inner] as never)) as Feature | null; }
-      catch { ring = outer; }
+  for (let i = 0; i < limits.length; i++) {
+    progress?.(`Building band ${i + 1} of ${limits.length}…`);
+    const lower = i > 0 ? limits[i - 1] : 0;
+    const segments = bandSegments(graph, costs, lower, limits[i], metric);
+    const grown = segments.length ? bufferSegments(segments, smoothingMetres) : null;
+
+    if (!grown) continue;
+
+    let ring: Feature = grown;
+    if (cumulative) {
+      try { ring = (turf.difference(turf.featureCollection([grown, cumulative] as never)) as Feature) ?? grown; }
+      catch { /* keep the unclipped band */ }
     }
-    if (!ring?.geometry) continue;
-    ring.properties = props(limits[i], i > 0 ? limits[i - 1] : 0, i, limits.length);
+
+    try {
+      cumulative = cumulative
+        ? ((turf.union(turf.featureCollection([cumulative, grown] as never)) as Feature) ?? grown)
+        : grown;
+    } catch { cumulative = grown; }
+
+    if (!ring.geometry) continue;
+    ring.properties = props(limits[i], lower, i, limits.length);
     bands.push(ring);
   }
+
+  // Outermost first so a renderer paints inner bands on top.
   bands.reverse();
   return bands;
 }
 
 /**
- * Line work reachable within `limit`, buffered and dissolved into one polygon.
+ * Line work that becomes reachable between `lower` and `upper`.
+ *
+ * A segment belongs here when both ends are reachable by `upper` but it was not
+ * already wholly inside `lower`. Edges where the budget runs out mid-segment
+ * are cut at the exact fraction reached — that partial tail is what gives an
+ * isochrone its crenellated, network-following edge.
  */
-function reachablePolygon(
+function bandSegments(
   graph: RoadGraph,
   cost: Float64Array,
-  limitSec: number,
-  smoothingMetres: number,
-  metric: 'cost' | 'len' = 'cost',
-): Feature | null {
+  lower: number,
+  upper: number,
+  metric: 'cost' | 'len',
+): Position[][] {
   const segments: Position[][] = [];
   const seen = new Set<number>();
+  const n = graph.adj.length;
 
-  for (let u = 0; u < graph.adj.length; u++) {
+  for (let u = 0; u < n; u++) {
     const cu = cost[u];
-    if (!Number.isFinite(cu) || cu > limitSec) continue;
+    if (!Number.isFinite(cu) || cu > upper) continue;
+
     for (const e of graph.adj[u]) {
-      const key = u < e.to ? u * graph.adj.length + e.to : e.to * graph.adj.length + u;
       const cv = cost[e.to];
 
-      if (Number.isFinite(cv) && cv <= limitSec) {
+      if (Number.isFinite(cv) && cv <= upper) {
+        const reach = Math.max(cu, cv);
+        if (reach <= lower) continue; // already covered by an inner band
+        const key = u < e.to ? u * n + e.to : e.to * n + u;
         if (seen.has(key)) continue;
         seen.add(key);
         segments.push([graph.nodes[u], graph.nodes[e.to]]);
         continue;
       }
 
-      // Budget runs out part-way along this edge — walk as far as it reaches.
-      const remaining = limitSec - cu;
+      const remaining = upper - cu;
       const step = metric === 'len' ? e.len : e.cost;
       if (remaining <= 0 || step <= 0) continue;
       const f = Math.min(1, remaining / step);
@@ -146,13 +173,21 @@ function reachablePolygon(
       segments.push([a, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]]);
     }
   }
+  return segments;
+}
 
-  if (!segments.length) return null;
-
+function bufferSegments(segments: Position[][], smoothingMetres: number): Feature | null {
   try {
-    const lines = turf.multiLineString(segments);
-    // Few steps per corner: the band edge should read as network-following
-    // crenellation, and smoother corners cost time without adding information.
+    let lines: Feature = turf.multiLineString(segments) as Feature;
+
+    // Detail finer than half the buffer distance is swallowed by the buffer, so
+    // removing it first costs nothing visible and saves real time.
+    if (segments.length > 400) {
+      const tolDeg = Math.max(40, smoothingMetres) / 2 / 111320;
+      try { lines = turf.simplify(lines, { tolerance: tolDeg, highQuality: false, mutate: true }) as Feature; }
+      catch { /* keep the unsimplified line work */ }
+    }
+
     const poly = turf.buffer(lines, Math.max(40, smoothingMetres), { units: 'meters', steps: 6 });
     return (poly as Feature) ?? null;
   } catch {

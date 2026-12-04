@@ -38,6 +38,12 @@ Notes on the ones that aren't obvious:
 - **Spread simulation** propagates a constant-rate front along the street network from an origin and returns the area reached each day. It is a geometric model, not an epidemiological one: it says nothing about transmission, immunity or intervention, and the tool says so when it runs. It refuses outright if the origin sits in an isolated fragment of the network rather than returning a misleadingly small result.
 - **E2SFCA** is the enhanced two-step floating catchment area method — the standard spatial accessibility index in health geography. Step one computes a supply-to-demand ratio at each facility, weighting population by Gaussian distance decay; step two sums those ratios at each population point. Capacity and population fields are optional; without them every facility and point counts as one.
 
+### Performance
+
+The network tools — service area, nearest facility, spread simulation — run in a Web Worker, so a long computation never freezes the page. The spinner names the stage it is on and the interface stays usable throughout.
+
+Bands are built incrementally: each one buffers only the line work that is new to it and unions that onto what came before, rather than re-buffering everything inside it once per band. Buffering is the expensive step, and on a four-band service area this roughly halves the total time.
+
 ### Accuracy
 
 Distances are geodesic (haversine). Areas are computed on the ellipsoid. Buffers are built in an azimuthal equidistant projection centred on each feature, so a 1,000 m buffer is 1,000 m in every direction rather than an ellipse. Simplify works in the data's own UTM zone — or an azimuthal equidistant projection when the extent spans more than two zones — so its tolerance is genuinely in metres; the chosen CRS is reported with the result.
