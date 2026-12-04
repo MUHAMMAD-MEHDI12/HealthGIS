@@ -460,7 +460,16 @@ document.getElementById('osm-fetch')!.addEventListener('click', async () => {
           }
         }
 
-        if (!data.features.length) { toast(`No ${preset.label.toLowerCase()} found in that extent.`, 'warn'); continue; }
+        if (!data.features.length) {
+          const km2 = bboxAreaKm2(bbox);
+          toast(
+            `No ${preset.label.toLowerCase()} in OpenStreetMap for this ${fmt(km2, 0)} km² area. ` +
+            (km2 < 5
+              ? 'Try a wider extent — or draw them yourself with the digitize tools if the area is unmapped.'
+              : 'OpenStreetMap coverage varies: features can exist on the ground but never have been tagged. Drawing them yourself is often the only option.'),
+            'warn', 9000);
+          continue;
+        }
         const suffix = shape ? ` (${shape.name})` : '';
         const layer = store.addLayer(preset.label + suffix, data, 'osm', { style: styleForPreset(preset) as never });
         added++;
@@ -896,11 +905,14 @@ renderToolbox(document.getElementById('toolbox-host')!, {
 /* Digitizing                                                          */
 /* ------------------------------------------------------------------ */
 
+const dzLabel = document.getElementById('dz-label') as HTMLInputElement;
+
 const digitizer = new Digitizer(mapView.map, () => {
   mapView.render();
   composer.refreshFrames();
   renderDigitizeTargets();
 });
+digitizer.labelProvider = () => dzLabel.value;
 
 function setDrawButton(active: HTMLElement | null): void {
   document.querySelectorAll<HTMLElement>('.dz-btn').forEach((b) => b.classList.toggle('on', b === active));

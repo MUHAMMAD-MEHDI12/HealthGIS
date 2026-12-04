@@ -20,7 +20,9 @@ Load your data, style it, and analyse it.
 
 **New project** — the button in the top bar clears every layer and layout element and wipes the saved session, after asking. Ctrl+Z still brings the old one back.
 
-**Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. **Erase** turns the map into a target: click any feature, in any layer, to delete it, with Ctrl+Z to undo and Esc to stop. A layer emptied by erasing removes itself. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
+**Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. **Erase** turns the map into a target: click any feature, in any layer, to delete it, with Ctrl+Z to undo and Esc to stop. A layer emptied by erasing removes itself.
+
+Type a label in the toolbar — `Pharmacy`, say — and every shape you draw is named from it and numbered, with the label kept as a `category` field. That matters more than it sounds: OpenStreetMap coverage is uneven, and in many smaller towns the shops, clinics and pharmacies plainly visible on satellite imagery were never tagged. Mapping them yourself over the imagery basemap is then the only way to have data at all, and an unnamed point cannot be labelled, grouped or joined to anything afterwards. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
 
 **Analysis toolbox** — twenty-five tools, searchable and grouped, each opening a parameter dialog that remembers your last settings.
 

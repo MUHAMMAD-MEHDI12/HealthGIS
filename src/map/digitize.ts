@@ -20,6 +20,15 @@ export class Digitizer {
   private group: L.FeatureGroup;
   /** Store layer that drawn shapes are written into. */
   private targetLayerId: string | null = null;
+  /**
+   * Label applied to each new shape, numbered as it goes.
+   *
+   * Hand-mapping is the normal case wherever OpenStreetMap has no coverage,
+   * and an unnamed point cannot be labelled on a map or joined to anything, so
+   * naming has to happen at the moment of drawing rather than afterwards.
+   */
+  labelProvider: (() => string) | null = null;
+  private labelCounts = new Map<string, number>();
   private onChange: () => void;
 
   constructor(map: L.Map, onChange: () => void) {
@@ -115,9 +124,19 @@ export class Digitizer {
 
     if (!feature?.geometry) return;
 
+    const label = (this.labelProvider?.() ?? '').trim();
+    const named: Record<string, unknown> = {};
+    if (label) {
+      const n = (this.labelCounts.get(label) ?? 0) + 1;
+      this.labelCounts.set(label, n);
+      named.name = `${label} ${n}`;
+      named.category = label;
+    }
+
     feature.properties = {
       id: uid('f'),
       shape: shape.toLowerCase(),
+      ...named,
       ...(feature.properties ?? {}),
     };
     attachMeasurements(feature);
@@ -128,8 +147,8 @@ export class Digitizer {
     store.emit();
     this.onChange();
 
-    const kind = feature.geometry.type;
-    toast(`${kind} added to “${store.layer(target.id)?.name}”.`);
+    const shown = String(feature.properties?.name ?? feature.geometry.type);
+    toast(`${shown} added to “${store.layer(target.id)?.name}”.`);
   }
 }
 
