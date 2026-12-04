@@ -18,7 +18,8 @@ import { renderToolbox } from './ui/toolbox';
 import { Digitizer, type DrawShape } from './map/digitize';
 import type { ElementKind, Layer, Orientation, PageSize } from './types';
 import {
-  RAMPS, busy, fieldsOf, fmt, metresLabel, nextFrame, numericFieldsOf, toast,
+  RAMPS, busy, busyMessage, busyReset, fieldsOf, fmt, metresLabel,
+  nextFrame, numericFieldsOf, toast,
 } from './util';
 
 /* ------------------------------------------------------------------ */
@@ -387,7 +388,7 @@ async function doPlaceSearch(): Promise<void> {
   } catch (err) {
     toast(`Place search failed: ${(err as Error).message}`, 'error', 7000);
   } finally {
-    busy(false);
+    busyReset();
   }
 }
 
@@ -413,11 +414,11 @@ document.getElementById('osm-fetch')!.addEventListener('click', async () => {
   let added = 0;
   try {
     for (const preset of presets) {
-      busy(true, `Downloading ${preset.label.toLowerCase()}…`);
+      busyMessage(`Downloading ${preset.label.toLowerCase()}…`);
       await nextFrame();
       try {
         const raw = await fetchOsm(preset, bbox, {
-          onProgress: (m) => busy(true, `${preset.label}: ${m}`),
+          onProgress: (m) => busyMessage(`${preset.label}: ${m}`),
         });
         let data = tidyProperties(raw, { source: 'OpenStreetMap contributors (ODbL)' });
 
@@ -443,7 +444,7 @@ document.getElementById('osm-fetch')!.addEventListener('click', async () => {
       }
     }
   } finally {
-    busy(false);
+    busyReset();
   }
   if (added) {
     store.emit();

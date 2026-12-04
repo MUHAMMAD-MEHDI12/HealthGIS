@@ -164,12 +164,54 @@ export function toast(message: string, kind: 'ok' | 'error' | 'warn' = 'ok', ms 
 }
 
 let busyDepth = 0;
-export function busy(on: boolean, text = 'Working…'): void {
+
+/**
+ * Show or hide the working overlay. Calls nest, so every busy(true) needs its
+ * own busy(false). Hiding never rewrites the caption — otherwise an unwinding
+ * call would replace a still-relevant message with a generic one.
+ */
+export function busy(on: boolean, text?: string): void {
   busyDepth = Math.max(0, busyDepth + (on ? 1 : -1));
   const box = document.getElementById('busy');
   const label = document.getElementById('busy-text');
-  if (label) label.textContent = text;
+  if (on && label) label.textContent = text ?? 'Working…';
   box?.classList.toggle('hidden', busyDepth === 0);
+  if (busyDepth === 0) { clearTimeout(escapeTimer); box?.classList.remove('dismissible'); }
+  else armEscape();
+}
+
+/** Force the overlay down, whatever the counter says. */
+export function busyReset(): void {
+  busyDepth = 0;
+  clearTimeout(escapeTimer);
+  const box = document.getElementById('busy');
+  box?.classList.add('hidden');
+  box?.classList.remove('dismissible');
+}
+
+/**
+ * After a while, let the overlay be clicked away. A long analysis is normal,
+ * but an overlay that cannot be dismissed turns any mistake into a dead end.
+ */
+let escapeTimer: ReturnType<typeof setTimeout> | undefined;
+let escapeBound = false;
+
+function armEscape(): void {
+  clearTimeout(escapeTimer);
+  escapeTimer = setTimeout(() => {
+    const box = document.getElementById('busy');
+    if (!box || box.classList.contains('hidden')) return;
+    box.classList.add('dismissible');
+    if (!escapeBound) {
+      escapeBound = true;
+      box.addEventListener('click', () => {
+        if (box.classList.contains('dismissible')) {
+          busyReset();
+          toast('Dismissed. Any work still running will finish in the background.', 'warn');
+        }
+      });
+    }
+  }, 20000);
 }
 
 /**
