@@ -163,11 +163,92 @@ const ZONES: [string, [number, number][]][] = [
   ['Zone F — North / Shahdara', [[74.2600, 31.5900], [74.4000, 31.5900], [74.4000, 31.6500], [74.2600, 31.6500], [74.2600, 31.5900]]],
 ];
 
+
+/* ------------------- synthetic street grid ------------------- */
+
+/** Ray-casting point-in-ring test, so the grid can be clipped to the district. */
+function inRing(pt: [number, number], ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const hit = yi > pt[1] !== yj > pt[1] &&
+      pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi;
+    if (hit) inside = !inside;
+  }
+  return inside;
+}
+
+/** Deterministic pseudo-random in [-1, 1], so the demo looks the same every run. */
+function wobble(i: number, j: number): number {
+  const n = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+  return (n - Math.floor(n)) * 2 - 1;
+}
+
+/**
+ * A secondary/residential street grid across the built-up area.
+ *
+ * Entirely synthetic — it exists so the routing engine has a network dense
+ * enough to produce realistic service areas in the demo. It is not Lahore's
+ * real street layout.
+ */
+function streetGrid(): Feature[] {
+  const out: Feature[] = [];
+  const minLon = 74.165, maxLon = 74.535;
+  const minLat = 31.355, maxLat = 31.655;
+  const stepLon = 0.0072;  // ≈ 685 m
+  const stepLat = 0.0064;  // ≈ 710 m
+  const jitter = 0.0011;
+
+  const cols = Math.floor((maxLon - minLon) / stepLon);
+  const rows = Math.floor((maxLat - minLat) / stepLat);
+
+  const node = (i: number, j: number): [number, number] => [
+    minLon + i * stepLon + wobble(i, j) * jitter,
+    minLat + j * stepLat + wobble(j, i) * jitter,
+  ];
+
+  const keep = (a: [number, number], b: [number, number]): boolean => {
+    const mid: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return inRing(mid, DISTRICT);
+  };
+
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const a = node(i, j);
+      const b = node(i + 1, j);
+      if (keep(a, b)) {
+        out.push({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: [a, b] },
+          properties: { name: `E-W ${j}-${i}`, highway: j % 4 === 0 ? 'tertiary' : 'residential', synthetic: true },
+        } as Feature);
+      }
+    }
+  }
+  for (let i = 0; i <= cols; i++) {
+    for (let j = 0; j < rows; j++) {
+      const a = node(i, j);
+      const b = node(i, j + 1);
+      if (keep(a, b)) {
+        out.push({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: [a, b] },
+          properties: { name: `N-S ${i}-${j}`, highway: i % 4 === 0 ? 'tertiary' : 'residential', synthetic: true },
+        } as Feature);
+      }
+    }
+  }
+  return out;
+}
+
 /* ------------------------- builder ------------------------- */
 
 export interface DemoLayer {
   name: string;
   data: FeatureCollection;
+  style?: Record<string, unknown>;
+  visible?: boolean;
 }
 
 export function demoLayers(): DemoLayer[] {
@@ -176,11 +257,12 @@ export function demoLayers(): DemoLayer[] {
   const hospitals = collection(HOSPITALS.map((r) => point(r, { ...base, category: 'Hospital' })));
   const food = collection(FASTFOOD.map((r) => point(r, { ...base, category: 'Fast food cluster' })));
 
-  const roads = collection(ROADS.map(([name, cls, coords]) => ({
+  const arterials = ROADS.map(([name, cls, coords]) => ({
     type: 'Feature',
     geometry: { type: 'LineString', coordinates: coords },
-    properties: { name, highway: cls, ...base },
-  } as Feature)));
+    properties: { name, highway: cls, synthetic: false, ...base },
+  } as Feature));
+  const roads = collection([...arterials, ...streetGrid()]);
 
   const district = collection([{
     type: 'Feature',
@@ -194,12 +276,35 @@ export function demoLayers(): DemoLayer[] {
     properties: { name, note: 'Schematic analysis zone — not an official boundary', ...base },
   } as Feature)));
 
-  // Draw order: the first entry ends up on top.
+  // Draw order: the first entry ends up on top. Styles are chosen so the
+  // default view reads as a finished map rather than a palette test.
   return [
-    { name: 'Hospitals (demo)', data: hospitals },
-    { name: 'Fast food clusters (demo)', data: food },
-    { name: 'Road network (demo)', data: roads },
-    { name: 'Analysis zones (demo)', data: zones },
-    { name: 'Study area (demo)', data: district },
+    {
+      name: 'Hospitals (demo)',
+      data: hospitals,
+      style: { color: '#ffffff', fillColor: '#2f6b1f', weight: 1.6, radius: 4.5, fillOpacity: 1 },
+    },
+    {
+      name: 'Fast food clusters (demo)',
+      data: food,
+      style: { color: '#ffffff', fillColor: '#d97706', weight: 1.2, radius: 3.4, fillOpacity: 1 },
+      visible: false,
+    },
+    {
+      name: 'Road network (demo)',
+      data: roads,
+      style: { color: '#9aa3ab', weight: 1.3, opacity: 0.9, fillOpacity: 0 },
+    },
+    {
+      name: 'Analysis zones (demo)',
+      data: zones,
+      style: { color: '#7c8893', weight: 1, fillOpacity: 0, dashArray: '4 3' },
+      visible: false,
+    },
+    {
+      name: 'Study area (demo)',
+      data: district,
+      style: { color: '#5b666f', weight: 1.6, fillColor: '#ffffff', fillOpacity: 0.05, dashArray: '6 4' },
+    },
   ];
 }

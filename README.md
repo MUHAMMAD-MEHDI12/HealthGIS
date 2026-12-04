@@ -18,7 +18,7 @@ Load your data, style it, and analyse it.
 
 | Tool | What it computes |
 |---|---|
-| Service area | True network isochrones. Builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, and returns polygons for each travel-time break. Honours `highway`/`fclass` road classes, `maxspeed`, and `oneway`. |
+| Service area | True network isochrones. Builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment — then buffers and dissolves it into a band. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` road classes, `maxspeed` and `oneway`. |
 | Buffer | Multi-ring buffers in metres, optionally dissolved. |
 | Coverage gap | Rasterises the study area into a grid and flags every cell beyond a distance threshold from the nearest facility. Reports gap area in km². |
 | Proximity count | For each feature in layer A, counts features of layer B within a radius — e.g. fast-food outlets within 500 m of each school. |
@@ -26,7 +26,9 @@ Load your data, style it, and analyse it.
 | Kernel density | Gaussian KDE surface with an adjustable bandwidth. |
 | Nearest facility probe | Click anywhere; get the nearest facility and its distance. |
 
-**Styling** — per-layer stroke, fill, opacity, width, dash, point size, labels, and graduated colour ramps on any numeric field (quantile breaks, five ramps).
+**Styling** — per-layer stroke, fill, opacity, width, dash, point size, labels, and graduated colour ramps on any numeric field (quantile breaks, six ramps). Service areas are rendered with an ordered green-to-red accessibility ramp and a darker casing drawn from each band's own fill, so nested bands separate cleanly in print.
+
+**Cartographic defaults** — layers load with restrained styling rather than a random palette, auto-labelling only engages where there are few enough points to stay readable, and labels carry a white halo.
 
 **Basemaps** — Carto Positron, Carto Dark Matter, OpenStreetMap, Esri Imagery, Esri Topographic, or none.
 
@@ -48,9 +50,11 @@ Each element exposes its own properties: fonts, sizes, colours, alignment, borde
 
 ## The demo data is dummy data
 
-The app loads a sample Lahore dataset on first run so the tools have something to work on: hospitals, fast-food clusters, an arterial road skeleton, a study-area boundary and six schematic zones.
+The app loads a sample Lahore dataset on first run so the tools have something to work on: hospitals, fast-food clusters, a road network, a study-area boundary and six schematic zones.
 
-**These coordinates are approximate and were assembled to exercise the software. They are not surveyed, not official, and the "zones" are not administrative boundaries.** The road network in particular is a coarse skeleton of about twenty arterials, so service areas computed from it are indicative only.
+**These coordinates are approximate and were assembled to exercise the software. They are not surveyed, not official, and the "zones" are not administrative boundaries.**
+
+The road layer deserves a specific warning. It combines about twenty real arterials with a **procedurally generated street grid** — a jittered lattice clipped to the district outline. That grid exists only so the routing engine has a network dense enough to produce realistic-looking service areas in the demo. It is not Lahore's street layout, and any travel time computed over it is fictional. Grid segments carry `synthetic: true` in their attributes so you can filter them out.
 
 Replace it with real data before producing anything you intend to publish or act on. Good sources: OpenStreetMap extracts via [Geofabrik](https://download.geofabrik.de/asia/pakistan.html) or [Overpass Turbo](https://overpass-turbo.eu/), your own QGIS exports, or official health-department facility registers.
 

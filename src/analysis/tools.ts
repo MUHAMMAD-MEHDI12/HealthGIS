@@ -15,16 +15,21 @@ export interface ServiceAreaResult {
 }
 
 /**
- * Network service areas. Dijkstra is run from every facility at once, then
- * reachable nodes are grouped into time bands and each band is turned into a
- * polygon with a concave hull. Falls back to a convex hull where a band is
- * too sparse for a concave one.
+ * Network service areas (drive/walk-time isochrones).
+ *
+ * Dijkstra runs from every facility at once. For each time break the reachable
+ * sub-network is extracted as line work — including the partially-traversed
+ * tail of each edge where the budget runs out mid-segment, which is what gives
+ * an isochrone its characteristic spikes along roads. That line work is then
+ * buffered and dissolved into a service-area polygon, and successive bands are
+ * differenced so they nest as true rings rather than stacked overlaps.
  */
 export function serviceArea(
   facilities: FeatureCollection,
   roads: FeatureCollection,
   breaksMinutes: number[],
   mode: TravelMode,
+  smoothingMetres = 400,
 ): ServiceAreaResult {
   const graph = new RoadGraph(roads, mode);
   if (graph.size === 0) throw new Error('The road layer produced no routable segments.');
@@ -42,32 +47,48 @@ export function serviceArea(
     throw new Error('No facility could be snapped to the road network — check that both layers cover the same area.');
   }
 
-  const maxSec = Math.max(...breaksMinutes) * 60;
+  const ascending = [...new Set(breaksMinutes)].sort((a, b) => a - b);
+  const maxSec = ascending[ascending.length - 1] * 60;
   const { cost } = graph.dijkstra(sources, maxSec);
 
-  const bands: Feature[] = [];
   let reached = 0;
   for (let i = 0; i < cost.length; i++) if (Number.isFinite(cost[i])) reached++;
 
-  // Build bands from the widest inwards so smaller bands draw on top.
-  const sorted = [...breaksMinutes].sort((a, b) => b - a);
-  for (const minutes of sorted) {
-    const limit = minutes * 60;
-    const pts: Feature<Point>[] = [];
-    for (let i = 0; i < cost.length; i++) {
-      if (cost[i] <= limit) pts.push(turf.point(graph.nodes[i]));
-    }
-    if (pts.length < 3) continue;
-    const hull = concaveOrConvex(turf.featureCollection(pts));
-    if (!hull) continue;
-    hull.properties = {
-      minutes,
-      mode,
-      label: `${minutes} min ${mode === 'drive' ? 'drive' : 'walk'}`,
-      nodes: pts.length,
-    };
-    bands.push(hull);
+  // Cumulative polygon per break, smallest first.
+  const cumulative: (Feature | null)[] = [];
+  for (const minutes of ascending) {
+    cumulative.push(reachablePolygon(graph, cost, minutes * 60, smoothingMetres));
   }
+
+  // Difference each band against the one inside it so bands do not overlap.
+  const bands: Feature[] = [];
+  for (let i = ascending.length - 1; i >= 0; i--) {
+    const outer = cumulative[i];
+    if (!outer) continue;
+    let ring: Feature | null = outer;
+    const inner = i > 0 ? cumulative[i - 1] : null;
+    if (inner) {
+      try {
+        ring = turf.difference(turf.featureCollection([outer, inner] as never)) as Feature | null;
+      } catch { ring = outer; }
+    }
+    if (!ring || !ring.geometry) continue;
+
+    const lower = i > 0 ? ascending[i - 1] : 0;
+    ring.properties = {
+      minutes: ascending[i],
+      from_minutes: lower,
+      band_index: i,
+      band_count: ascending.length,
+      mode,
+      label: lower > 0 ? `${lower}–${ascending[i]} min` : `0–${ascending[i]} min`,
+      travel: mode === 'drive' ? 'Drive time' : 'Walk time',
+    };
+    bands.push(ring);
+  }
+
+  // Outermost first so the renderer paints inner bands on top.
+  bands.reverse();
 
   return {
     bands: fc(bands),
@@ -77,17 +98,54 @@ export function serviceArea(
   };
 }
 
-function concaveOrConvex(points: FeatureCollection<Point>): Feature | null {
-  for (const maxEdge of [1.2, 2, 3.5, 6]) {
-    try {
-      const h = turf.concave(points, { maxEdge, units: 'kilometers' });
-      if (h) return h as Feature;
-    } catch { /* try a looser edge */ }
+/**
+ * Line work reachable within `limitSec`, buffered and dissolved into one polygon.
+ */
+function reachablePolygon(
+  graph: RoadGraph,
+  cost: Float64Array,
+  limitSec: number,
+  smoothingMetres: number,
+): Feature | null {
+  const segments: Position[][] = [];
+  const seen = new Set<number>();
+
+  for (let u = 0; u < graph.adj.length; u++) {
+    const cu = cost[u];
+    if (!Number.isFinite(cu) || cu > limitSec) continue;
+    for (const e of graph.adj[u]) {
+      const key = u < e.to ? u * graph.adj.length + e.to : e.to * graph.adj.length + u;
+      const cv = cost[e.to];
+
+      if (Number.isFinite(cv) && cv <= limitSec) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        segments.push([graph.nodes[u], graph.nodes[e.to]]);
+        continue;
+      }
+
+      // Budget runs out part-way along this edge — walk as far as it reaches.
+      const remaining = limitSec - cu;
+      if (remaining <= 0 || e.cost <= 0) continue;
+      const f = Math.min(1, remaining / e.cost);
+      if (f < 0.02) continue;
+      const a = graph.nodes[u];
+      const b = graph.nodes[e.to];
+      segments.push([a, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]]);
+    }
   }
+
+  if (!segments.length) return null;
+
   try {
-    const h = turf.convex(points);
-    return (h as Feature) ?? null;
-  } catch { return null; }
+    const lines = turf.multiLineString(segments);
+    // Few steps per corner: the band edge should read as network-following
+    // crenellation, and smoother corners cost time without adding information.
+    const poly = turf.buffer(lines, Math.max(40, smoothingMetres), { units: 'meters', steps: 6 });
+    return (poly as Feature) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /* ------------------------------------------------------------------ */

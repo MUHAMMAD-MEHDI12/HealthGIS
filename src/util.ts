@@ -12,6 +12,8 @@ let paletteCursor = 0;
 export const nextColor = () => PALETTE[paletteCursor++ % PALETTE.length];
 
 export const RAMPS: Record<string, string[]> = {
+  /** Ordered accessibility ramp: nearest = green, furthest = red. */
+  gyr: ['#4d8c2f', '#8cba54', '#d6e08a', '#f7dd87', '#f0a860', '#e2685f'],
   teal: ['#ccfbf1', '#5eead4', '#14b8a6', '#0f766e', '#134e4a'],
   viridis: ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'],
   heat: ['#fee5d9', '#fcae91', '#fb6a4a', '#de2d26', '#a50f15'],

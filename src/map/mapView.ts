@@ -117,14 +117,22 @@ export class MapView {
           fillColor: classed ? classed(feat as Feature) : s.fillColor,
           fillOpacity: s.fillOpacity,
         }),
-      style: (feat) => ({
-        color: s.color,
-        weight: s.weight,
-        opacity: s.opacity,
-        dashArray: s.dashArray || undefined,
-        fillColor: classed && feat ? classed(feat as Feature) : s.fillColor,
-        fillOpacity: layer.kind === 'line' ? 0 : s.fillOpacity,
-      }),
+      style: (feat) => {
+        const fill = classed && feat ? classed(feat as Feature) : s.fillColor;
+        // A classified polygon gets a casing in a darker shade of its own fill,
+        // which is what separates nested bands cleanly on a printed map.
+        const stroke = classed && layer.kind === 'polygon' ? darken(fill, 0.3) : s.color;
+        return {
+          color: stroke,
+          weight: s.weight,
+          opacity: s.opacity,
+          dashArray: s.dashArray || undefined,
+          fillColor: fill,
+          fillOpacity: layer.kind === 'line' ? 0 : s.fillOpacity,
+          lineJoin: 'round' as const,
+          lineCap: 'round' as const,
+        };
+      },
       onEachFeature: (feat, lyr) => {
         lyr.bindPopup(() => popupHtml(feat as Feature, layer.name), { maxWidth: 320 });
         if (this.showLabels && s.labelField) {
@@ -148,6 +156,20 @@ export class MapView {
   private classifier(layer: GisLayer): ((f: Feature) => string) | null {
     const field = layer.style.classField;
     if (!field) return null;
+    const ramp0 = RAMPS[layer.style.classRamp ?? 'teal'] ?? RAMPS.teal;
+
+    // Ordered bands (service areas) index straight into the ramp rather than
+    // being binned by quantile, so band 0 is always the first ramp colour.
+    const first = layer.data.features[0]?.properties as Record<string, unknown> | undefined;
+    if (field === 'band_index' && first && typeof first.band_count === 'number') {
+      const n = Math.max(1, Number(first.band_count));
+      return (f: Feature) => {
+        const i = Number((f.properties as Record<string, unknown>)?.band_index ?? 0);
+        const t = n === 1 ? 0 : i / (n - 1);
+        return ramp0[Math.round(t * (ramp0.length - 1))];
+      };
+    }
+
     const values: number[] = [];
     for (const f of layer.data.features) {
       const v = Number((f.properties as Record<string, unknown>)?.[field]);
@@ -253,6 +275,18 @@ function popupHtml(f: Feature, layerName: string): string {
     .map((k) => `<div class="stat-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(String(props[k] ?? '—'))}</span></div>`)
     .join('');
   return `<b>${escapeHtml(layerName)}</b>${rows || '<div class="note">No attributes</div>'}`;
+}
+
+/** Mix a hex colour toward black by `amount` (0–1). */
+export function darken(hex: string, amount: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const k = 1 - amount;
+  const r = Math.round(((n >> 16) & 255) * k);
+  const g = Math.round(((n >> 8) & 255) * k);
+  const b = Math.round((n & 255) * k);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
 }
 
 export function escapeHtml(s: string): string {

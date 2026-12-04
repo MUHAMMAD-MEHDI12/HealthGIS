@@ -117,7 +117,10 @@
               </select>
             </label>
             <label>Breaks (minutes, comma separated)
-              <input type="text" id="sa-breaks" class="control" value="5, 10, 15" />
+              <input type="text" id="sa-breaks" class="control" value="5, 10, 15, 20" />
+            </label>
+            <label>Detail / smoothing (metres)
+              <input type="number" id="sa-smoothing" class="control" value="400" min="40" step="50" />
             </label>
             <button id="run-service-area" class="btn primary">Run service area</button>
           </div>

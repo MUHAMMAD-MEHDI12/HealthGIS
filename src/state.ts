@@ -27,6 +27,7 @@ class Store {
     name: string,
     data: FeatureCollection,
     derivedFrom?: string,
+    overrides?: { style?: Partial<Layer['style']>; visible?: boolean },
   ): Layer {
     const kind = detectKind(data);
     const layer: Layer = {
@@ -34,8 +35,8 @@ class Store {
       name: this.uniqueName(name),
       data,
       kind,
-      visible: true,
-      style: defaultStyle(kind),
+      visible: overrides?.visible ?? true,
+      style: { ...defaultStyle(kind), ...(overrides?.style ?? {}) },
       derivedFrom,
     };
     // Analysis output sits above source data; polygons sit below points.

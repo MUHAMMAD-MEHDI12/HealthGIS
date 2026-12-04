@@ -271,7 +271,9 @@ async function handleFiles(files: File[]): Promise<void> {
 }
 
 document.getElementById('load-demo')!.addEventListener('click', () => {
-  for (const d of demoLayers().reverse()) store.addLayer(d.name, d.data);
+  for (const d of demoLayers().reverse()) {
+    store.addLayer(d.name, d.data, undefined, { style: d.style as never, visible: d.visible });
+  }
   mapView.render();
   const first = store.layers.find((l) => l.name.startsWith('Study area'));
   if (first) mapView.zoomTo(first);
@@ -353,16 +355,37 @@ document.getElementById('run-service-area')!.addEventListener('click', () => {
   const breaks = parseNumberList((document.getElementById('sa-breaks') as HTMLInputElement).value);
   if (!breaks.length) { toast('Enter at least one break, e.g. 5, 10, 15.', 'warn'); return; }
   const mode = (document.getElementById('sa-mode') as HTMLSelectElement).value as 'drive' | 'walk';
+  const smoothing = Number((document.getElementById('sa-smoothing') as HTMLInputElement).value) || 300;
 
   void run('Building network and routing…', () => {
-    const res = serviceArea(facilities.data, roads.data, breaks, mode);
+    const res = serviceArea(facilities.data, roads.data, breaks, mode, smoothing);
     if (!res.bands.features.length) throw new Error('No service area could be built — the network may be too sparse.');
 
-    const layer = store.addLayer(`Service area — ${facilities.name} (${mode})`, res.bands, 'serviceArea');
-    layer.style.classField = 'minutes';
-    layer.style.classRamp = 'teal';
-    layer.style.fillOpacity = 0.45;
-    layer.style.labelField = 'label';
+    const layer = store.addLayer(`${mode === 'drive' ? 'Drive' : 'Walk'} time — ${facilities.name}`, res.bands, 'serviceArea');
+    layer.style.classField = 'band_index';
+    layer.style.classRamp = 'gyr';
+    layer.style.fillOpacity = 0.72;
+    layer.style.weight = 0.9;
+    layer.style.labelField = null;
+
+    // Service areas belong beneath the facilities they were measured from.
+    store.layers = store.layers.filter((l) => l.id !== layer.id);
+    const facilityIndex = store.layers.findIndex((l) => l.id === facilities.id);
+    store.layers.splice(facilityIndex < 0 ? store.layers.length : facilityIndex + 1, 0, layer);
+
+    // Make the facility points read as reference markers over the bands.
+    facilities.style.color = '#ffffff';
+    facilities.style.fillColor = '#2f6b1f';
+    facilities.style.weight = 1.6;
+    facilities.style.radius = 4.5;
+    facilities.style.fillOpacity = 1;
+    // Auto-labelling only helps when there are few enough points to read.
+    if (!facilities.style.labelField && facilities.data.features.length <= 12) {
+      const nameField = fieldsOf(facilities.data).find((f) => /^(name|facility|title|label)$/i.test(f));
+      if (nameField) facilities.style.labelField = nameField;
+    }
+
+    store.emit();
     mapView.render();
     mapView.zoomTo(layer);
 
@@ -681,7 +704,9 @@ projectInput.addEventListener('change', async () => {
 /* ------------------------------------------------------------------ */
 
 store.emit();
-for (const d of demoLayers().reverse()) store.addLayer(d.name, d.data);
+for (const d of demoLayers().reverse()) {
+  store.addLayer(d.name, d.data, undefined, { style: d.style as never, visible: d.visible });
+}
 mapView.render();
 mapView.map.setView([31.52, 74.35], 11);
 showStats('Welcome', [
