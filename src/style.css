@@ -440,3 +440,43 @@ table.attr td { color: var(--text-2); font-family: var(--mono); font-size: 10.5p
 /* Erase mode makes the whole map a target */
 #map.erasing { cursor: crosshair; }
 #map.erasing .leaflet-interactive:hover { stroke: #ef4444; stroke-width: 4; }
+
+/* ---------- Motion ----------
+   Small, fast transitions only. Anything slower than ~0.18s starts to feel
+   like lag rather than polish, and all of it yields to reduced-motion. */
+.btn, .el-btn, .osm-chip, .dz-btn, .ghost-btn, #layout-toolbar button,
+.layer-item, .panel-tabs button, .mode-switch button, .tool-item {
+  transition: background-color 0.13s ease, border-color 0.13s ease,
+              color 0.13s ease, transform 0.1s ease;
+}
+.btn:active, .el-btn:active, .dz-btn:active,
+.ghost-btn:active, #layout-toolbar button:active { transform: translateY(1px); }
+
+.control { transition: border-color 0.13s ease, background-color 0.13s ease; }
+.layer-swatch { transition: background-color 0.18s ease; }
+.result-box, .modal, .toast { transition: opacity 0.14s ease; }
+
+.panel-body, #layout-scroll, .modal-body, #left-panel, #right-panel, #layout-panel {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.panel-body::-webkit-scrollbar,
+#layout-scroll::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar { width: 9px; height: 9px; }
+.panel-body::-webkit-scrollbar-thumb,
+#layout-scroll::-webkit-scrollbar-thumb,
+.modal-body::-webkit-scrollbar-thumb {
+  background: var(--line); border-radius: 5px; border: 2px solid transparent;
+  background-clip: content-box;
+}
+.panel-body::-webkit-scrollbar-thumb:hover,
+#layout-scroll::-webkit-scrollbar-thumb:hover,
+.modal-body::-webkit-scrollbar-thumb:hover { background: #3a4756; background-clip: content-box; }
+.panel-body::-webkit-scrollbar-track { background: transparent; }
+
+/* Leaflet's own zoom easing, slightly softened */
+.leaflet-zoom-anim .leaflet-zoom-animated {
+  transition: transform 0.22s cubic-bezier(0.25, 0.8, 0.3, 1) !important;
+}
+.leaflet-fade-anim .leaflet-tile { transition: opacity 0.18s linear; }

@@ -62,6 +62,7 @@ export class LayoutComposer {
 
   setZoom(z: number): void {
     this.zoom = Math.max(0.15, Math.min(3, z));
+    this.page.style.transition = 'transform 0.12s ease-out';
     this.page.style.transform = `scale(${this.zoom})`;
     const label = document.getElementById('layout-zoom');
     if (label) label.textContent = `${Math.round(this.zoom * 100)}%`;
@@ -173,6 +174,9 @@ export class LayoutComposer {
         zoom: Number(p.zoom ?? (el.kind === 'inset' ? 8 : 11)),
         zoomControl: false,
         attributionControl: false,
+        zoomSnap: 0,          // frames zoom continuously
+        zoomDelta: 0.25,
+        zoomAnimation: true,
         dragging: true,
         scrollWheelZoom: false, // enabled only while this frame is selected
         doubleClickZoom: true,
@@ -554,8 +558,8 @@ export class LayoutComposer {
   command(cmd: string): void {
     const el = store.element(store.selectedElementId);
     switch (cmd) {
-      case 'zoom-in': this.setZoom(this.zoom * 1.25); return;
-      case 'zoom-out': this.setZoom(this.zoom / 1.25); return;
+      case 'zoom-in': this.setZoom(this.zoom * 1.12); return;
+      case 'zoom-out': this.setZoom(this.zoom / 1.12); return;
       case 'fit': this.fitPage(); return;
     }
     if (!el) { toast('Select an element first.', 'warn'); return; }

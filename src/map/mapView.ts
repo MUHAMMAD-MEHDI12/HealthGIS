@@ -104,6 +104,19 @@ export class MapView {
       zoomControl: true,
       preferCanvas: true,
       attributionControl: true,
+      // Whole-level steps make the wheel feel like a jump cut. Quarter-level
+      // snapping keeps tiles crisp while letting the view ease between scales.
+      zoomSnap: 0.25,
+      // The +/- control and the keyboard keep whole levels; only the wheel
+      // moves in fractions, which is where the jumpiness was felt.
+      zoomDelta: 1,
+      wheelPxPerZoomLevel: 240,
+      wheelDebounceTime: 20,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
+      inertia: true,
+      inertiaDeceleration: 2600,
     });
     this.setBasemap(DEFAULT_BASEMAP);
 
