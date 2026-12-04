@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HealthGIS — Health Accessibility Analysis &amp; Map Composer</title>
+<meta name="description" content="Browser-based health GIS: upload your own data, run service-area, coverage-gap and proximity analysis, and compose publication-ready map layouts." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d9488'/%3E%3Cpath d='M16 7v18M7 16h18' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true">
+        <rect width="32" height="32" rx="7"></rect>
+        <path d="M16 7v18M7 16h18" stroke="white" stroke-width="4" stroke-linecap="round"></path>
+      </svg>
+      <div class="brand-text">
+        <strong>HealthGIS</strong>
+        <span>Health accessibility analysis &amp; map composer</span>
+      </div>
+    </div>
+    <nav class="mode-switch" role="tablist" aria-label="Workspace mode">
+      <button data-mode="map" class="active" role="tab">Map</button>
+      <button data-mode="layout" role="tab">Layout</button>
+    </nav>
+    <div class="topbar-actions">
+      <span id="crs-badge" title="Coordinate reference system">EPSG:4326 / 3857</span>
+      <a class="ghost-link" href="https://github.com/MUHAMMAD-MEHDI12/HealthGIS" target="_blank" rel="noopener">Source</a>
+    </div>
+  </header>
+
+  <div id="workspace">
+    <!-- ================= MAP MODE ================= -->
+    <section id="map-mode" class="mode-pane active">
+      <aside id="left-panel">
+        <div class="panel-tabs" role="tablist">
+          <button data-panel="layers" class="active" role="tab">Layers</button>
+          <button data-panel="data" role="tab">Data</button>
+          <button data-panel="analysis" role="tab">Analysis</button>
+        </div>
+
+        <!-- Layers -->
+        <div class="panel-body" data-panel-body="layers">
+          <div class="panel-section">
+            <div class="section-head">
+              <h3>Layers</h3>
+              <span class="hint">drag to reorder</span>
+            </div>
+            <ul id="layer-list" class="layer-list"></ul>
+          </div>
+          <div class="panel-section">
+            <h3>Basemap</h3>
+            <select id="basemap-select" class="control">
+              <option value="carto-light">Carto Positron (light)</option>
+              <option value="carto-dark">Carto Dark Matter</option>
+              <option value="osm">OpenStreetMap</option>
+              <option value="esri-imagery">Esri World Imagery</option>
+              <option value="esri-topo">Esri Topographic</option>
+              <option value="none">None (white)</option>
+            </select>
+            <label class="slider-row">
+              <span>Basemap opacity</span>
+              <input type="range" id="basemap-opacity" min="0" max="100" value="100" />
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-graticule" />
+              <span>Graticule</span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="toggle-labels" checked />
+              <span>Feature labels</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Data -->
+        <div class="panel-body hidden" data-panel-body="data">
+          <div class="panel-section">
+            <h3>Add data</h3>
+            <div id="dropzone" class="dropzone">
+              <strong>Drop files here</strong>
+              <span>GeoJSON · CSV · KML · GPX · Shapefile (.zip)</span>
+              <button id="browse-btn" class="btn primary">Browse files</button>
+              <input type="file" id="file-input" multiple hidden
+                     accept=".geojson,.json,.csv,.txt,.kml,.gpx,.zip" />
+            </div>
+            <p class="note">
+              CSV needs latitude and longitude columns — they are detected automatically
+              (<code>lat</code>, <code>latitude</code>, <code>y</code>, <code>lon</code>, <code>lng</code>, <code>longitude</code>, <code>x</code>).
+            </p>
+          </div>
+          <div class="panel-section">
+            <h3>Sample dataset</h3>
+            <p class="note">Dummy Lahore data for trying the tools. Replace it with your own before publishing anything.</p>
+            <button id="load-demo" class="btn">Load Lahore demo data</button>
+            <button id="clear-all" class="btn danger">Remove all layers</button>
+          </div>
+          <div class="panel-section">
+            <h3>Attribute table</h3>
+            <select id="table-layer-select" class="control"></select>
+            <button id="open-table" class="btn">Open table</button>
+          </div>
+        </div>
+
+        <!-- Analysis -->
+        <div class="panel-body hidden" data-panel-body="analysis">
+          <div class="panel-section">
+            <h3>Service area</h3>
+            <p class="note">Travel time along the road network from each facility.</p>
+            <label>Facility layer<select id="sa-facilities" class="control"></select></label>
+            <label>Road layer<select id="sa-roads" class="control"></select></label>
+            <label>Mode
+              <select id="sa-mode" class="control">
+                <option value="drive">Drive</option>
+                <option value="walk">Walk</option>
+              </select>
+            </label>
+            <label>Breaks (minutes, comma separated)
+              <input type="text" id="sa-breaks" class="control" value="5, 10, 15" />
+            </label>
+            <button id="run-service-area" class="btn primary">Run service area</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Buffer</h3>
+            <label>Layer<select id="buf-layer" class="control"></select></label>
+            <label>Radii (metres, comma separated)
+              <input type="text" id="buf-radii" class="control" value="500, 1000, 2000" />
+            </label>
+            <label class="check-row"><input type="checkbox" id="buf-dissolve" checked /><span>Dissolve overlaps</span></label>
+            <button id="run-buffer" class="btn">Create buffers</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Coverage gap</h3>
+            <p class="note">Grid cells further than the threshold from any facility.</p>
+            <label>Facility layer<select id="gap-facilities" class="control"></select></label>
+            <label>Study area (polygon)<select id="gap-area" class="control"></select></label>
+            <label>Threshold (metres)<input type="number" id="gap-threshold" class="control" value="2000" min="100" step="100" /></label>
+            <label>Cell size (metres)<input type="number" id="gap-cell" class="control" value="500" min="100" step="100" /></label>
+            <button id="run-gap" class="btn">Find gaps</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Proximity count</h3>
+            <p class="note">How many of layer B fall within a radius of each feature in layer A.</p>
+            <label>Layer A (targets)<select id="prox-a" class="control"></select></label>
+            <label>Layer B (counted)<select id="prox-b" class="control"></select></label>
+            <label>Radius (metres)<input type="number" id="prox-radius" class="control" value="500" min="10" step="50" /></label>
+            <button id="run-proximity" class="btn">Count within radius</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Spatial join / zonal count</h3>
+            <label>Zones (polygon)<select id="sj-zones" class="control"></select></label>
+            <label>Points<select id="sj-points" class="control"></select></label>
+            <button id="run-spatial-join" class="btn">Count per zone</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Heatmap (kernel density)</h3>
+            <label>Point layer<select id="kde-layer" class="control"></select></label>
+            <label>Bandwidth (metres)<input type="number" id="kde-bandwidth" class="control" value="800" min="100" step="100" /></label>
+            <button id="run-kde" class="btn">Generate heatmap</button>
+          </div>
+
+          <div class="panel-section">
+            <h3>Nearest facility probe</h3>
+            <p class="note">Pick a facility layer, then click anywhere on the map.</p>
+            <label>Facility layer<select id="np-layer" class="control"></select></label>
+            <button id="toggle-probe" class="btn">Enable map probe</button>
+            <div id="probe-result" class="result-box hidden"></div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="map-container">
+        <div id="map"></div>
+        <div id="map-overlays">
+          <div id="scalebar" class="map-widget"></div>
+          <div id="coords" class="map-widget"></div>
+        </div>
+        <div id="busy" class="busy hidden"><div class="spinner"></div><span id="busy-text">Working…</span></div>
+      </div>
+
+      <aside id="right-panel">
+        <div class="panel-section">
+          <h3>Symbology</h3>
+          <div id="symbology-empty" class="note">Select a layer to style it.</div>
+          <div id="symbology" class="hidden"></div>
+        </div>
+        <div class="panel-section">
+          <h3>Statistics</h3>
+          <div id="stats-box" class="note">Run an analysis to see results here.</div>
+        </div>
+        <div class="panel-section">
+          <h3>Export</h3>
+          <label>Layer<select id="export-layer" class="control"></select></label>
+          <div class="btn-row">
+            <button id="export-geojson" class="btn">GeoJSON</button>
+            <button id="export-csv" class="btn">CSV</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ================= LAYOUT MODE ================= -->
+    <section id="layout-mode" class="mode-pane">
+      <aside id="layout-panel">
+        <div class="panel-section">
+          <h3>Page</h3>
+          <label>Size
+            <select id="page-size" class="control">
+              <option value="A4">A4 — 297 × 210 mm</option>
+              <option value="A3">A3 — 420 × 297 mm</option>
+              <option value="A2">A2 — 594 × 420 mm</option>
+              <option value="Letter">Letter — 279 × 216 mm</option>
+              <option value="Poster">Poster — 900 × 600 mm</option>
+            </select>
+          </label>
+          <label>Orientation
+            <select id="page-orientation" class="control">
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </label>
+          <label class="check-row"><input type="checkbox" id="snap-grid" checked /><span>Snap to grid</span></label>
+          <label class="check-row"><input type="checkbox" id="show-guides" checked /><span>Show guides &amp; margins</span></label>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head"><h3>Add element</h3></div>
+          <div class="element-grid">
+            <button class="el-btn" data-add="map">Map frame</button>
+            <button class="el-btn" data-add="title">Title</button>
+            <button class="el-btn" data-add="subtitle">Subtitle</button>
+            <button class="el-btn" data-add="text">Text box</button>
+            <button class="el-btn" data-add="legend">Legend</button>
+            <button class="el-btn" data-add="scalebar">Scale bar</button>
+            <button class="el-btn" data-add="north">North arrow</button>
+            <button class="el-btn" data-add="graticule">Grid / graticule</button>
+            <button class="el-btn" data-add="inset">Inset map</button>
+            <button class="el-btn" data-add="table">Table</button>
+            <button class="el-btn" data-add="credits">Source / credits</button>
+            <button class="el-btn" data-add="rect">Rectangle</button>
+            <button class="el-btn" data-add="line">Line</button>
+            <button class="el-btn" data-add="image">Image</button>
+            <button class="el-btn" data-add="neatline">Neatline</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-head"><h3>Elements</h3><span class="hint">click to select</span></div>
+          <ul id="element-list" class="layer-list"></ul>
+        </div>
+
+        <div class="panel-section">
+          <h3>Properties</h3>
+          <div id="element-props" class="note">Select an element on the page.</div>
+        </div>
+
+        <div class="panel-section">
+          <h3>Export layout</h3>
+          <label>Resolution
+            <select id="export-dpi" class="control">
+              <option value="96">96 dpi — screen</option>
+              <option value="150">150 dpi</option>
+              <option value="300" selected>300 dpi — print</option>
+              <option value="600">600 dpi — large format</option>
+            </select>
+          </label>
+          <div class="btn-row">
+            <button id="export-png" class="btn primary">PNG</button>
+            <button id="export-svg" class="btn">SVG</button>
+            <button id="export-pdf" class="btn">PDF</button>
+          </div>
+          <button id="save-project" class="btn">Save project (.healthgis)</button>
+          <button id="load-project" class="btn">Open project</button>
+          <input type="file" id="project-input" accept=".healthgis,.json" hidden />
+        </div>
+      </aside>
+
+      <div id="layout-canvas-wrap">
+        <div id="layout-toolbar">
+          <button data-layout-cmd="zoom-out" title="Zoom out">−</button>
+          <span id="layout-zoom">100%</span>
+          <button data-layout-cmd="zoom-in" title="Zoom in">+</button>
+          <button data-layout-cmd="fit" title="Fit page">Fit</button>
+          <span class="sep"></span>
+          <button data-layout-cmd="front" title="Bring to front">Bring front</button>
+          <button data-layout-cmd="back" title="Send to back">Send back</button>
+          <button data-layout-cmd="duplicate" title="Duplicate">Duplicate</button>
+          <button data-layout-cmd="delete" class="danger" title="Delete">Delete</button>
+          <span class="sep"></span>
+          <span class="hint">Drag to move · handles to resize · arrow keys nudge · Delete removes</span>
+        </div>
+        <div id="layout-scroll">
+          <div id="page"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast-host"></div>
+  <div id="modal-host" class="hidden"></div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

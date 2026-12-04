@@ -1,0 +1,91 @@
+# HealthGIS
+
+A browser-based GIS for health accessibility analysis and publication-ready map layouts. No desktop software, no server, no account — everything runs in the page.
+
+**Live app:** https://muhammad-mehdi12.github.io/HealthGIS/
+
+---
+
+## What it does
+
+### Map mode
+
+Load your data, style it, and analyse it.
+
+**Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
+
+**Analysis tools**
+
+| Tool | What it computes |
+|---|---|
+| Service area | True network isochrones. Builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, and returns polygons for each travel-time break. Honours `highway`/`fclass` road classes, `maxspeed`, and `oneway`. |
+| Buffer | Multi-ring buffers in metres, optionally dissolved. |
+| Coverage gap | Rasterises the study area into a grid and flags every cell beyond a distance threshold from the nearest facility. Reports gap area in km². |
+| Proximity count | For each feature in layer A, counts features of layer B within a radius — e.g. fast-food outlets within 500 m of each school. |
+| Zonal count | Point-in-polygon counts per zone, with area and density per km². |
+| Kernel density | Gaussian KDE surface with an adjustable bandwidth. |
+| Nearest facility probe | Click anywhere; get the nearest facility and its distance. |
+
+**Styling** — per-layer stroke, fill, opacity, width, dash, point size, labels, and graduated colour ramps on any numeric field (quantile breaks, five ramps).
+
+**Basemaps** — Carto Positron, Carto Dark Matter, OpenStreetMap, Esri Imagery, Esri Topographic, or none.
+
+**Export** — any layer as GeoJSON or CSV.
+
+### Layout mode
+
+A print composer in the spirit of the QGIS layout designer. Add elements, drag them, resize them with corner handles, nudge with arrow keys, and set every property by hand.
+
+**Available elements** — map frame, inset map, title, subtitle, text box, legend, scale bar, north arrow, grid/graticule, table, source/credits, rectangle, line, image, neatline.
+
+Each element exposes its own properties: fonts, sizes, colours, alignment, borders, backgrounds, scale-bar divisions and style, five north-arrow designs with free rotation, table row/column limits, and exact X/Y/width/height in millimetres.
+
+**Pages** — A4, A3, A2, Letter and a 900 × 600 mm poster, portrait or landscape, with snap-to-grid and margin guides.
+
+**Export** — PNG at 96/150/300/600 dpi, PDF at true page size, or SVG (map frames embedded as raster). Projects save to a `.healthgis` file that restores layers, styling, page setup and every layout element.
+
+---
+
+## The demo data is dummy data
+
+The app loads a sample Lahore dataset on first run so the tools have something to work on: hospitals, fast-food clusters, an arterial road skeleton, a study-area boundary and six schematic zones.
+
+**These coordinates are approximate and were assembled to exercise the software. They are not surveyed, not official, and the "zones" are not administrative boundaries.** The road network in particular is a coarse skeleton of about twenty arterials, so service areas computed from it are indicative only.
+
+Replace it with real data before producing anything you intend to publish or act on. Good sources: OpenStreetMap extracts via [Geofabrik](https://download.geofabrik.de/asia/pakistan.html) or [Overpass Turbo](https://overpass-turbo.eu/), your own QGIS exports, or official health-department facility registers.
+
+---
+
+## Running locally
+
+```bash
+git clone https://github.com/MUHAMMAD-MEHDI12/HealthGIS.git
+cd HealthGIS
+npm install
+npm run dev
+```
+
+Build for production with `npm run build`; the static site lands in `dist/`.
+
+## Stack
+
+TypeScript (strict) · Vite · Leaflet · Turf.js · PapaParse · shpjs · togeojson · html2canvas · jsPDF
+
+The routing engine — graph construction, spatial index, binary-heap Dijkstra — is written from scratch in `src/analysis/graph.ts`. Everything runs client-side; no data you load ever leaves your browser.
+
+## Project layout
+
+```
+src/
+  analysis/   graph.ts (routing engine), tools.ts (all spatial analysis)
+  data/       demo.ts (dummy Lahore dataset)
+  io/         importers.ts, exporters.ts
+  layout/     composer.ts (print layout designer)
+  map/        mapView.ts (Leaflet rendering, symbology, graticule, scale bar)
+  ui/         properties.ts (element property editor)
+  main.ts     application wiring
+```
+
+## Licence
+
+MIT

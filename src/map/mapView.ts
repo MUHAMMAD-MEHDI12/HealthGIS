@@ -1,0 +1,261 @@
+import L from 'leaflet';
+import type { Feature, Geometry } from 'geojson';
+import { store } from '../state';
+import type { Layer as GisLayer } from '../types';
+import { RAMPS, bboxOf, fmt } from '../util';
+
+export const BASEMAPS: Record<string, { url: string; attr: string; sub?: string[] } | null> = {
+  'carto-light': {
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    attr: '&copy; OpenStreetMap contributors &copy; CARTO',
+    sub: ['a', 'b', 'c', 'd'],
+  },
+  'carto-dark': {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attr: '&copy; OpenStreetMap contributors &copy; CARTO',
+    sub: ['a', 'b', 'c', 'd'],
+  },
+  osm: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attr: '&copy; OpenStreetMap contributors',
+  },
+  'esri-imagery': {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attr: 'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics',
+  },
+  'esri-topo': {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    attr: 'Tiles &copy; Esri',
+  },
+  none: null,
+};
+
+export class MapView {
+  map: L.Map;
+  private basemapLayer: L.TileLayer | null = null;
+  private groups = new Map<string, L.LayerGroup>();
+  private graticule: L.LayerGroup | null = null;
+  private probeMarker: L.LayerGroup | null = null;
+  showLabels = true;
+  onMapClick: ((latlng: L.LatLng) => void) | null = null;
+
+  constructor(container: HTMLElement) {
+    this.map = L.map(container, {
+      center: [31.52, 74.35],
+      zoom: 11,
+      zoomControl: true,
+      preferCanvas: true,
+      attributionControl: true,
+    });
+    this.setBasemap('carto-light');
+
+    this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
+      const el = document.getElementById('coords');
+      if (el) el.textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+    });
+    this.map.on('click', (e: L.LeafletMouseEvent) => this.onMapClick?.(e.latlng));
+    this.map.on('zoomend moveend', () => this.updateScalebar());
+    this.updateScalebar();
+  }
+
+  setBasemap(key: string): void {
+    if (this.basemapLayer) { this.map.removeLayer(this.basemapLayer); this.basemapLayer = null; }
+    const def = BASEMAPS[key];
+    if (!def) {
+      this.map.getContainer().style.background = '#ffffff';
+      return;
+    }
+    this.basemapLayer = L.tileLayer(def.url, {
+      attribution: def.attr,
+      subdomains: def.sub ?? 'abc',
+      maxZoom: 19,
+      crossOrigin: true,
+    }).addTo(this.map);
+    this.basemapLayer.setZIndex(0);
+  }
+
+  setBasemapOpacity(v: number): void {
+    this.basemapLayer?.setOpacity(v);
+  }
+
+  /** Rebuild every vector layer from the store, bottom-up. */
+  render(): void {
+    for (const [id, group] of this.groups) {
+      if (!store.layers.some((l) => l.id === id)) {
+        this.map.removeLayer(group);
+        this.groups.delete(id);
+      }
+    }
+
+    // store.layers[0] draws on top, so add in reverse
+    const ordered = [...store.layers].reverse();
+    ordered.forEach((layer, i) => {
+      let group = this.groups.get(layer.id);
+      if (group) { this.map.removeLayer(group); }
+      group = this.buildGroup(layer);
+      this.groups.set(layer.id, group);
+      if (layer.visible) {
+        group.addTo(this.map);
+        group.eachLayer((child) => {
+          if ('setZIndex' in child) (child as unknown as { setZIndex: (z: number) => void }).setZIndex(100 + i);
+        });
+      }
+    });
+  }
+
+  private buildGroup(layer: GisLayer): L.LayerGroup {
+    const s = layer.style;
+    const classed = this.classifier(layer);
+
+    const geo = L.geoJSON(layer.data as never, {
+      pointToLayer: (feat, latlng) =>
+        L.circleMarker(latlng, {
+          radius: s.radius,
+          color: s.color,
+          weight: s.weight,
+          opacity: s.opacity,
+          fillColor: classed ? classed(feat as Feature) : s.fillColor,
+          fillOpacity: s.fillOpacity,
+        }),
+      style: (feat) => ({
+        color: s.color,
+        weight: s.weight,
+        opacity: s.opacity,
+        dashArray: s.dashArray || undefined,
+        fillColor: classed && feat ? classed(feat as Feature) : s.fillColor,
+        fillOpacity: layer.kind === 'line' ? 0 : s.fillOpacity,
+      }),
+      onEachFeature: (feat, lyr) => {
+        lyr.bindPopup(() => popupHtml(feat as Feature, layer.name), { maxWidth: 320 });
+        if (this.showLabels && s.labelField) {
+          const v = (feat.properties ?? {})[s.labelField];
+          if (v !== undefined && v !== null && String(v).trim() !== '') {
+            lyr.bindTooltip(String(v), {
+              permanent: true,
+              direction: 'right',
+              offset: [6, 0],
+              className: 'feature-label',
+            });
+          }
+        }
+      },
+    });
+
+    return L.layerGroup([geo]);
+  }
+
+  /** Colour function for graduated rendering, or null for a flat fill. */
+  private classifier(layer: GisLayer): ((f: Feature) => string) | null {
+    const field = layer.style.classField;
+    if (!field) return null;
+    const values: number[] = [];
+    for (const f of layer.data.features) {
+      const v = Number((f.properties as Record<string, unknown>)?.[field]);
+      if (Number.isFinite(v)) values.push(v);
+    }
+    if (values.length < 2) return null;
+
+    const ramp = RAMPS[layer.style.classRamp ?? 'teal'] ?? RAMPS.teal;
+    const sorted = [...values].sort((a, b) => a - b);
+    // quantile breaks
+    const breaks = ramp.map((_, i) => sorted[Math.floor((i / ramp.length) * (sorted.length - 1))]);
+
+    return (f: Feature) => {
+      const v = Number((f.properties as Record<string, unknown>)?.[field]);
+      if (!Number.isFinite(v)) return '#9ca3af';
+      let idx = 0;
+      for (let i = ramp.length - 1; i >= 0; i--) {
+        if (v >= breaks[i]) { idx = i; break; }
+      }
+      return ramp[idx];
+    };
+  }
+
+  zoomTo(layer: GisLayer): void {
+    if (!layer.data.features.length) return;
+    const [minX, minY, maxX, maxY] = bboxOf(layer.data);
+    if (!Number.isFinite(minX)) return;
+    this.map.fitBounds([[minY, minX], [maxY, maxX]], { padding: [40, 40], maxZoom: 16 });
+  }
+
+  toggleGraticule(on: boolean): void {
+    if (this.graticule) { this.map.removeLayer(this.graticule); this.graticule = null; }
+    if (!on) return;
+    const g = L.layerGroup();
+    const b = this.map.getBounds();
+    const step = graticuleStep(b.getEast() - b.getWest());
+    const style: L.PolylineOptions = { color: '#64748b', weight: 0.6, opacity: 0.7, interactive: false };
+
+    for (let lon = Math.floor(b.getWest() / step) * step; lon <= b.getEast(); lon += step) {
+      L.polyline([[b.getSouth(), lon], [b.getNorth(), lon]], style).addTo(g);
+      L.marker([b.getSouth(), lon], {
+        icon: L.divIcon({ className: 'feature-label', html: lon.toFixed(2) + '°E' }),
+        interactive: false,
+      }).addTo(g);
+    }
+    for (let lat = Math.floor(b.getSouth() / step) * step; lat <= b.getNorth(); lat += step) {
+      L.polyline([[lat, b.getWest()], [lat, b.getEast()]], style).addTo(g);
+      L.marker([lat, b.getWest()], {
+        icon: L.divIcon({ className: 'feature-label', html: lat.toFixed(2) + '°N' }),
+        interactive: false,
+      }).addTo(g);
+    }
+    this.graticule = g.addTo(this.map);
+  }
+
+  showProbe(from: L.LatLngExpression, to: L.LatLngExpression, label: string): void {
+    this.clearProbe();
+    const g = L.layerGroup();
+    L.polyline([from, to], { color: '#f59e0b', weight: 2.5, dashArray: '6 4' }).addTo(g);
+    L.circleMarker(from, { radius: 5, color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 1 }).addTo(g);
+    L.circleMarker(to, { radius: 7, color: '#f59e0b', weight: 2.5, fillOpacity: 0 })
+      .bindTooltip(label, { permanent: true, direction: 'top', className: 'feature-label' })
+      .addTo(g);
+    this.probeMarker = g.addTo(this.map);
+  }
+
+  clearProbe(): void {
+    if (this.probeMarker) { this.map.removeLayer(this.probeMarker); this.probeMarker = null; }
+  }
+
+  private updateScalebar(): void {
+    const el = document.getElementById('scalebar');
+    if (!el) return;
+    const centre = this.map.getCenter();
+    const p1 = this.map.latLngToContainerPoint(centre);
+    const p2 = L.point(p1.x + 100, p1.y);
+    const metres = centre.distanceTo(this.map.containerPointToLatLng(p2));
+    const nice = niceRound(metres);
+    const px = (nice / metres) * 100;
+    el.innerHTML = `<div class="bar" style="width:${px.toFixed(0)}px"></div><span>${
+      nice >= 1000 ? `${fmt(nice / 1000, 1)} km` : `${fmt(nice, 0)} m`
+    }</span>`;
+  }
+}
+
+function niceRound(m: number): number {
+  const pow = 10 ** Math.floor(Math.log10(m));
+  const n = m / pow;
+  const step = n >= 5 ? 5 : n >= 2 ? 2 : 1;
+  return step * pow;
+}
+
+function graticuleStep(spanDeg: number): number {
+  const candidates = [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 5];
+  for (const c of candidates) if (spanDeg / c <= 8) return c;
+  return 10;
+}
+
+function popupHtml(f: Feature, layerName: string): string {
+  const props = (f.properties ?? {}) as Record<string, unknown>;
+  const keys = Object.keys(props).slice(0, 14);
+  const rows = keys
+    .map((k) => `<div class="stat-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(String(props[k] ?? '—'))}</span></div>`)
+    .join('');
+  return `<b>${escapeHtml(layerName)}</b>${rows || '<div class="note">No attributes</div>'}`;
+}
+
+export function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+}

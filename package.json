@@ -1,0 +1,27 @@
+{
+  "name": "healthgis",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HealthGIS — browser-based health GIS for accessibility analysis and publication-ready map layouts.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tmcw/togeojson": "^5.8.1",
+    "@turf/turf": "^7.1.0",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
+    "leaflet": "^1.9.4",
+    "papaparse": "^5.4.1",
+    "shpjs": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9.12",
+    "@types/papaparse": "^5.3.14",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.10"
+  }
+}
