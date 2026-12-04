@@ -10,9 +10,27 @@ type Field =
 
 const FONTS: [string, string][] = [
   ['Helvetica, Arial, sans-serif', 'Helvetica / Arial'],
-  ['Georgia, "Times New Roman", serif', 'Georgia / Times'],
-  ['"Courier New", monospace', 'Courier'],
   ['Inter, system-ui, sans-serif', 'Inter'],
+  ['"Segoe UI", system-ui, sans-serif', 'Segoe UI'],
+  ['Georgia, "Times New Roman", serif', 'Georgia'],
+  ['"Times New Roman", Times, serif', 'Times New Roman'],
+  ['"Palatino Linotype", Palatino, serif', 'Palatino'],
+  ['Garamond, Georgia, serif', 'Garamond'],
+  ['Tahoma, Verdana, sans-serif', 'Tahoma'],
+  ['Verdana, Geneva, sans-serif', 'Verdana'],
+  ['"Trebuchet MS", sans-serif', 'Trebuchet MS'],
+  ['"Courier New", monospace', 'Courier New'],
+  ['"Lucida Console", monospace', 'Lucida Console'],
+];
+
+const WEIGHTS: [string, string][] = [
+  ['300', 'Light'], ['400', 'Regular'], ['500', 'Medium'],
+  ['600', 'Semibold'], ['700', 'Bold'], ['800', 'Extra bold'],
+];
+
+const TRANSFORMS: [string, string][] = [
+  ['none', 'Normal'], ['uppercase', 'UPPERCASE'],
+  ['lowercase', 'lowercase'], ['capitalize', 'Capitalise'],
 ];
 
 const ALIGN: [string, string][] = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']];
@@ -36,10 +54,16 @@ function fieldsFor(el: LayoutElement): Field[] {
     case 'credits':
       return [
         { k: 'text', label: 'Text', type: 'textarea' },
+        { k: 'font', label: 'Font', type: 'select', options: FONTS },
         { k: 'size', label: 'Size (pt)', type: 'number' },
+        { k: 'weight', label: 'Weight', type: 'select', options: WEIGHTS },
+        { k: 'italic', label: 'Italic', type: 'check' },
+        { k: 'underline', label: 'Underline', type: 'check' },
+        { k: 'transform', label: 'Capitalisation', type: 'select', options: TRANSFORMS },
         { k: 'color', label: 'Colour', type: 'color' },
         { k: 'align', label: 'Align', type: 'select', options: ALIGN },
-        { k: 'font', label: 'Font', type: 'select', options: FONTS },
+        { k: 'letterSpacing', label: 'Letter spacing (pt)', type: 'number' },
+        { k: 'lineHeight', label: 'Line height', type: 'number' },
         { k: 'bg', label: 'Background', type: 'text' },
       ];
     case 'map':

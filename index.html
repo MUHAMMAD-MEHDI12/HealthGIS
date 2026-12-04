@@ -134,80 +134,24 @@
 
         <!-- Analysis -->
         <div class="panel-body hidden" data-panel-body="analysis">
-          <div class="panel-section">
-            <h3>Service area</h3>
-            <p class="note">Travel time along the road network from each facility.</p>
-            <label>Facility layer<select id="sa-facilities" class="control"></select></label>
-            <label>Road layer<select id="sa-roads" class="control"></select></label>
-            <label>Mode
-              <select id="sa-mode" class="control">
-                <option value="drive">Drive</option>
-                <option value="walk">Walk</option>
-              </select>
-            </label>
-            <label>Breaks (minutes, comma separated)
-              <input type="text" id="sa-breaks" class="control" value="5, 10, 15, 20" />
-            </label>
-            <label>Detail / smoothing (metres)
-              <input type="number" id="sa-smoothing" class="control" value="400" min="40" step="50" />
-            </label>
-            <button id="run-service-area" class="btn primary">Run service area</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Buffer</h3>
-            <label>Layer<select id="buf-layer" class="control"></select></label>
-            <label>Radii (metres, comma separated)
-              <input type="text" id="buf-radii" class="control" value="500, 1000, 2000" />
-            </label>
-            <label class="check-row"><input type="checkbox" id="buf-dissolve" checked /><span>Dissolve overlaps</span></label>
-            <button id="run-buffer" class="btn">Create buffers</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Coverage gap</h3>
-            <p class="note">Grid cells further than the threshold from any facility.</p>
-            <label>Facility layer<select id="gap-facilities" class="control"></select></label>
-            <label>Study area (polygon)<select id="gap-area" class="control"></select></label>
-            <label>Threshold (metres)<input type="number" id="gap-threshold" class="control" value="2000" min="100" step="100" /></label>
-            <label>Cell size (metres)<input type="number" id="gap-cell" class="control" value="500" min="100" step="100" /></label>
-            <button id="run-gap" class="btn">Find gaps</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Proximity count</h3>
-            <p class="note">How many of layer B fall within a radius of each feature in layer A.</p>
-            <label>Layer A (targets)<select id="prox-a" class="control"></select></label>
-            <label>Layer B (counted)<select id="prox-b" class="control"></select></label>
-            <label>Radius (metres)<input type="number" id="prox-radius" class="control" value="500" min="10" step="50" /></label>
-            <button id="run-proximity" class="btn">Count within radius</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Spatial join / zonal count</h3>
-            <label>Zones (polygon)<select id="sj-zones" class="control"></select></label>
-            <label>Points<select id="sj-points" class="control"></select></label>
-            <button id="run-spatial-join" class="btn">Count per zone</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Heatmap (kernel density)</h3>
-            <label>Point layer<select id="kde-layer" class="control"></select></label>
-            <label>Bandwidth (metres)<input type="number" id="kde-bandwidth" class="control" value="800" min="100" step="100" /></label>
-            <button id="run-kde" class="btn">Generate heatmap</button>
-          </div>
-
-          <div class="panel-section">
-            <h3>Nearest facility probe</h3>
-            <p class="note">Pick a facility layer, then click anywhere on the map.</p>
-            <label>Facility layer<select id="np-layer" class="control"></select></label>
-            <button id="toggle-probe" class="btn">Enable map probe</button>
-            <div id="probe-result" class="result-box hidden"></div>
-          </div>
+          <div id="toolbox-host"></div>
         </div>
       </aside>
 
       <div id="map-container">
+        <div id="digitize-bar">
+          <span class="dz-label">Digitize</span>
+          <button class="dz-btn" data-draw="Marker" title="Draw points">Point</button>
+          <button class="dz-btn" data-draw="Line" title="Draw lines">Line</button>
+          <button class="dz-btn" data-draw="Polygon" title="Draw polygons">Polygon</button>
+          <button class="dz-btn" data-draw="Rectangle" title="Draw rectangles">Rectangle</button>
+          <button class="dz-btn" data-draw="Circle" title="Draw circles">Circle</button>
+          <span class="dz-sep"></span>
+          <button class="dz-btn" id="dz-edit" title="Move vertices of drawn features">Edit</button>
+          <button class="dz-btn" id="dz-stop" title="Stop drawing">Done</button>
+          <span class="dz-sep"></span>
+          <select id="dz-target" class="dz-select" title="Layer that new shapes are added to"></select>
+        </div>
         <div id="map"></div>
         <div id="map-overlays">
           <div id="scalebar" class="map-widget"></div>

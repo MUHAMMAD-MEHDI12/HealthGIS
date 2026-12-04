@@ -113,6 +113,7 @@ export class MapView {
     }
 
     this.basemapLayer = L.tileLayer(def.url, {
+      pmIgnore: true,
       attribution: def.attr,
       subdomains: def.sub ?? 'abc',
       maxZoom: 19,
@@ -167,8 +168,10 @@ export class MapView {
     const classed = this.classifier(layer);
 
     const geo = L.geoJSON(layer.data as never, {
+      pmIgnore: true,
       pointToLayer: (feat, latlng) =>
         L.circleMarker(latlng, {
+          pmIgnore: true,
           radius: s.radius,
           color: s.color,
           weight: s.weight,
@@ -208,7 +211,7 @@ export class MapView {
       },
     });
 
-    return L.layerGroup([geo]);
+    return L.layerGroup([geo], { pmIgnore: true } as L.LayerOptions);
   }
 
   /** Colour function for graduated rendering, or null for a flat fill. */

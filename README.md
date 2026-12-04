@@ -16,17 +16,29 @@ Load your data, style it, and analyse it.
 
 **Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
 
-**Analysis tools**
+**Digitizing** — draw your own points, lines, polygons, rectangles and circles straight onto the map, with snapping to existing features. Shapes land in an ordinary layer that can be styled, analysed and exported like any other, and each one carries its own measurements: length in metres and kilometres for lines, geodesic area in m², km² and hectares for polygons. Vertices can be moved afterwards in Edit mode, and new shapes can be appended to an existing layer.
 
-| Tool | What it computes |
+**Analysis toolbox** — eighteen tools, searchable and grouped, each opening a parameter dialog that remembers your last settings.
+
+| Group | Tools |
 |---|---|
-| Service area | True network isochrones. Builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment — then buffers and dissolves it into a band. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` road classes, `maxspeed` and `oneway`. |
-| Buffer | Multi-ring buffers in metres, optionally dissolved. |
-| Coverage gap | Rasterises the study area into a grid and flags every cell beyond a distance threshold from the nearest facility. Reports gap area in km². |
-| Proximity count | For each feature in layer A, counts features of layer B within a radius — e.g. fast-food outlets within 500 m of each school. |
-| Zonal count | Point-in-polygon counts per zone, with area and density per km². |
-| Kernel density | Gaussian KDE surface with an adjustable bandwidth. |
-| Nearest facility probe | Click anywhere; get the nearest facility and its distance. |
+| Health accessibility | Network service area · Network distance to nearest facility · Two-step floating catchment (E2SFCA) · Coverage gap |
+| Proximity | Buffer · Count within radius · Join nearest feature |
+| Overlay | Clip · Intersect · Difference · Dissolve |
+| Geometry | Centroids · Convex hull · Simplify · Bounding box |
+| Density & statistics | Kernel density · Count points in polygons · Field statistics |
+
+Notes on the ones that aren't obvious:
+
+- **Network service area** builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment, which is what gives an isochrone its network-following edge — then buffers and dissolves it. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` classes, `maxspeed` and `oneway`.
+- **Network distance to nearest facility** returns, for every origin point, the travel time and road distance to its nearest facility, the facility's name, and optionally the route line itself, reconstructed from the shortest-path tree.
+- **E2SFCA** is the enhanced two-step floating catchment area method — the standard spatial accessibility index in health geography. Step one computes a supply-to-demand ratio at each facility, weighting population by Gaussian distance decay; step two sums those ratios at each population point. Capacity and population fields are optional; without them every facility and point counts as one.
+
+### Accuracy
+
+Distances are geodesic (haversine). Areas are computed on the ellipsoid. Buffers are built in an azimuthal equidistant projection centred on each feature, so a 1,000 m buffer is 1,000 m in every direction rather than an ellipse. Simplify works in the data's own UTM zone — or an azimuthal equidistant projection when the extent spans more than two zones — so its tolerance is genuinely in metres; the chosen CRS is reported with the result.
+
+**This is not QGIS or ArcGIS.** It has no topology checking, no raster analysis, no CRS re-projection of your inputs, no geometry validation or repair, and no coordinate system other than WGS84 for storage. The algorithms above are implemented honestly and give the same answers for the cases they cover, but a page in a browser is not a substitute for a desktop GIS on a serious project. Export to GeoJSON and finish in QGIS when the work demands it.
 
 **Styling** — per-layer stroke, fill, opacity, width, dash, point size, labels, and graduated colour ramps on any numeric field (quantile breaks, six ramps). Service areas are rendered with an ordered green-to-red accessibility ramp and a darker casing drawn from each band's own fill, so nested bands separate cleanly in print.
 
@@ -44,7 +56,7 @@ A print composer in the spirit of the QGIS layout designer. Add elements, drag t
 
 **Titles** — set the title, subtitle and credits from the sidebar, or double-click any text on the page to edit it in place. Nothing is hard-coded to a particular city.
 
-Each element exposes its own properties: fonts, sizes, colours, alignment, borders, backgrounds, scale-bar divisions and style, five north-arrow designs with free rotation, table row/column limits, and exact X/Y/width/height in millimetres.
+Each element exposes its own properties. Text elements carry twelve fonts, size in points, six weights from light to extra bold, italic, underline, capitalisation, letter spacing, line height, colour, alignment and background. Other elements expose borders, backgrounds, scale-bar divisions and style, five north-arrow designs with free rotation, table row and column limits, and exact X/Y/width/height in millimetres.
 
 **Pages** — A4, A3, A2, Letter and a 900 × 600 mm poster, portrait or landscape, with snap-to-grid and margin guides.
 
@@ -77,7 +89,7 @@ Build for production with `npm run build`; the static site lands in `dist/`.
 
 ## Stack
 
-TypeScript (strict) · Vite · Leaflet · Turf.js · PapaParse · shpjs · togeojson · osmtogeojson · html2canvas · jsPDF
+TypeScript (strict) · Vite · Leaflet · Leaflet-Geoman · Turf.js · proj4 · PapaParse · shpjs · togeojson · osmtogeojson · html2canvas · jsPDF
 
 Live data comes from the public Nominatim and Overpass APIs. No key, no account, no server of mine in between — the browser talks to them directly.
 
@@ -87,12 +99,14 @@ The routing engine — graph construction, spatial index, binary-heap Dijkstra �
 
 ```
 src/
-  analysis/   graph.ts (routing engine), tools.ts (all spatial analysis)
+  analysis/   graph.ts (routing engine), tools.ts (spatial analysis),
+              toolbox.ts (tool registry), projection.ts (metric CRS)
   data/       demo.ts (dummy Lahore dataset)
   io/         importers.ts, exporters.ts, osm.ts (Nominatim + Overpass)
   layout/     composer.ts (print layout designer)
-  map/        mapView.ts (Leaflet rendering, symbology, graticule, scale bar)
-  ui/         properties.ts (element property editor)
+  map/        mapView.ts (rendering, symbology, graticule, scale bar),
+              digitize.ts (on-map drawing and measurement)
+  ui/         properties.ts (element property editor), toolbox.ts (tool dialogs)
   main.ts     application wiring
 ```
 

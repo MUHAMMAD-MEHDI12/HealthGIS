@@ -122,16 +122,21 @@ export class RoadGraph {
    * Multi-source Dijkstra. Returns cost (seconds) to every reachable node,
    * plus which source each node was reached from.
    */
-  dijkstra(sources: number[], cutoff = Infinity): { cost: Float64Array; from: Int32Array } {
+  dijkstra(sources: number[], cutoff = Infinity): {
+    cost: Float64Array; from: Int32Array; prev: Int32Array; dist: Float64Array;
+  } {
     const n = this.nodes.length;
     const cost = new Float64Array(n).fill(Infinity);
+    const dist = new Float64Array(n).fill(Infinity);
     const from = new Int32Array(n).fill(-1);
+    const prev = new Int32Array(n).fill(-1);
     const heap = new MinHeap();
 
     for (let s = 0; s < sources.length; s++) {
       const node = sources[s];
       if (node < 0) continue;
       cost[node] = 0;
+      dist[node] = 0;
       from[node] = s;
       heap.push(node, 0);
     }
@@ -144,12 +149,26 @@ export class RoadGraph {
         const nc = key + e.cost;
         if (nc < cost[e.to] && nc <= cutoff) {
           cost[e.to] = nc;
+          dist[e.to] = dist[id] + e.len;
           from[e.to] = from[id];
+          prev[e.to] = id;
           heap.push(e.to, nc);
         }
       }
     }
-    return { cost, from };
+    return { cost, from, prev, dist };
+  }
+
+  /** Walk the shortest-path tree back from a node to its source. */
+  pathFrom(node: number, prev: Int32Array): Position[] {
+    const out: Position[] = [];
+    let cur = node;
+    let guard = 0;
+    while (cur >= 0 && guard++ < 100000) {
+      out.push(this.nodes[cur]);
+      cur = prev[cur];
+    }
+    return out;
   }
 }
 

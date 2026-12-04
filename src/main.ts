@@ -11,14 +11,12 @@ import {
   OSM_PRESETS, bboxAreaKm2, fetchOsm, searchPlace, tidyProperties,
   type BBox, type OsmPreset,
 } from './io/osm';
-import {
-  coverageGap, kernelDensity, lineLengthKm, multiRingBuffer,
-  nearestFacility, proximityCount, serviceArea, zonalCount,
-} from './analysis/tools';
+import { nearestFacility } from './analysis/tools';
+import { renderToolbox } from './ui/toolbox';
+import { Digitizer, type DrawShape } from './map/digitize';
 import type { ElementKind, Layer, Orientation, PageSize } from './types';
 import {
-  RAMPS, busy, fieldsOf, fmt, metresLabel, nextFrame,
-  numericFieldsOf, parseNumberList, toast,
+  RAMPS, busy, fieldsOf, fmt, metresLabel, nextFrame, numericFieldsOf, toast,
 } from './util';
 
 /* ------------------------------------------------------------------ */
@@ -31,6 +29,7 @@ let probeActive = false;
 
 store.subscribe(() => {
   renderLayerList();
+  renderDigitizeTargets();
   renderLayerSelects();
   renderSymbology();
   renderElementList();
@@ -125,16 +124,6 @@ function renderLayerList(): void {
 /* ------------------------------------------------------------------ */
 
 const SELECTS: Array<{ id: string; kinds: Layer['kind'][]; allowNone?: boolean }> = [
-  { id: 'sa-facilities', kinds: ['point'] },
-  { id: 'sa-roads', kinds: ['line'] },
-  { id: 'buf-layer', kinds: ['point', 'line', 'polygon'] },
-  { id: 'gap-facilities', kinds: ['point'] },
-  { id: 'gap-area', kinds: ['polygon'], allowNone: true },
-  { id: 'prox-a', kinds: ['point', 'polygon'] },
-  { id: 'prox-b', kinds: ['point'] },
-  { id: 'sj-zones', kinds: ['polygon'] },
-  { id: 'sj-points', kinds: ['point'] },
-  { id: 'kde-layer', kinds: ['point'] },
   { id: 'np-layer', kinds: ['point'] },
   { id: 'export-layer', kinds: ['point', 'line', 'polygon'] },
   { id: 'table-layer-select', kinds: ['point', 'line', 'polygon'] },
@@ -483,10 +472,7 @@ function openModal(title: string, bodyHtml: string): void {
   mapView.render();
 });
 
-/* ------------------------------------------------------------------ */
-/* Analysis handlers                                                   */
-/* ------------------------------------------------------------------ */
-
+/** Run work behind the busy overlay, surfacing failures as a toast. */
 async function run(label: string, fn: () => void): Promise<void> {
   busy(true, label);
   await nextFrame();
@@ -495,202 +481,88 @@ async function run(label: string, fn: () => void): Promise<void> {
   finally { busy(false); }
 }
 
-document.getElementById('run-service-area')!.addEventListener('click', () => {
-  const facilities = pick('sa-facilities');
-  const roads = pick('sa-roads');
-  if (!facilities || !roads) { toast('Pick both a facility layer and a road layer.', 'warn'); return; }
+/* ------------------------------------------------------------------ */
+/* Toolbox                                                             */
+/* ------------------------------------------------------------------ */
 
-  const breaks = parseNumberList((document.getElementById('sa-breaks') as HTMLInputElement).value);
-  if (!breaks.length) { toast('Enter at least one break, e.g. 5, 10, 15.', 'warn'); return; }
-  const mode = (document.getElementById('sa-mode') as HTMLSelectElement).value as 'drive' | 'walk';
-  const smoothing = Number((document.getElementById('sa-smoothing') as HTMLInputElement).value) || 300;
-
-  void run('Building network and routing…', () => {
-    const res = serviceArea(facilities.data, roads.data, breaks, mode, smoothing);
-    if (!res.bands.features.length) throw new Error('No service area could be built — the network may be too sparse.');
-
-    const layer = store.addLayer(`${mode === 'drive' ? 'Drive' : 'Walk'} time — ${facilities.name}`, res.bands, 'serviceArea');
-    layer.style.classField = 'band_index';
-    layer.style.classRamp = 'gyr';
-    layer.style.fillOpacity = 0.72;
-    layer.style.weight = 0.9;
-    layer.style.labelField = null;
-
-    // Service areas belong beneath the facilities they were measured from.
-    store.layers = store.layers.filter((l) => l.id !== layer.id);
-    const facilityIndex = store.layers.findIndex((l) => l.id === facilities.id);
-    store.layers.splice(facilityIndex < 0 ? store.layers.length : facilityIndex + 1, 0, layer);
-
-    // Make the facility points read as reference markers over the bands.
-    facilities.style.color = '#ffffff';
-    facilities.style.fillColor = '#2f6b1f';
-    facilities.style.weight = 1.6;
-    facilities.style.radius = 4.5;
-    facilities.style.fillOpacity = 1;
-    // Auto-labelling only helps when there are few enough points to read.
-    if (!facilities.style.labelField && facilities.data.features.length <= 12) {
-      const nameField = fieldsOf(facilities.data).find((f) => /^(name|facility|title|label)$/i.test(f));
-      if (nameField) facilities.style.labelField = nameField;
+renderToolbox(document.getElementById('toolbox-host')!, {
+  setBusy: (on, message) => busy(on, message),
+  onError: (message) => toast(message, 'error', 8000),
+  onRun: (tool, output) => {
+    for (const out of output.layers ?? []) {
+      if (!out.data.features.length) {
+        toast(`${tool.name}: no features produced.`, 'warn');
+        continue;
+      }
+      const layer = store.addLayer(out.name, out.data, tool.id, { style: out.style as never });
+      toast(`${layer.name}: ${out.data.features.length} features.`);
     }
+    if (output.stats) showStats(tool.name, output.stats);
+    if (output.message) toast(output.message, 'warn', 8000);
 
     store.emit();
     mapView.render();
-    mapView.zoomTo(layer);
+    composer.refreshFrames();
 
-    showStats('Service area', [
-      ['Mode', mode === 'drive' ? 'Driving' : 'Walking'],
-      ['Breaks', `${breaks.join(', ')} min`],
-      ['Facilities routed', String(facilities.data.features.length - res.unreachedFacilities)],
-      ['Not on network', String(res.unreachedFacilities)],
-      ['Network nodes', res.totalNodes.toLocaleString()],
-      ['Nodes reached', `${res.reachedNodes.toLocaleString()} (${fmt((res.reachedNodes / res.totalNodes) * 100)}%)`],
-      ['Road length', `${fmt(lineLengthKm(roads.data))} km`],
-    ]);
-    toast(`Service areas built for ${breaks.length} time band(s).`);
+    const first = output.layers?.[0];
+    if (first) {
+      const added = store.layers.find((l) => l.name === first.name);
+      if (added) mapView.zoomTo(added);
+    }
+  },
+});
+
+/* ------------------------------------------------------------------ */
+/* Digitizing                                                          */
+/* ------------------------------------------------------------------ */
+
+const digitizer = new Digitizer(mapView.map, () => {
+  mapView.render();
+  composer.refreshFrames();
+  renderDigitizeTargets();
+});
+
+function setDrawButton(active: HTMLElement | null): void {
+  document.querySelectorAll<HTMLElement>('.dz-btn').forEach((b) => b.classList.toggle('on', b === active));
+}
+
+document.querySelectorAll<HTMLButtonElement>('.dz-btn[data-draw]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const shape = btn.dataset.draw as DrawShape;
+    if (btn.classList.contains('on')) { digitizer.stop(); setDrawButton(null); return; }
+    digitizer.start(shape);
+    setDrawButton(btn);
+    const how =
+      shape === 'Marker' ? 'Each click drops a point.'
+      : shape === 'Circle' || shape === 'Rectangle' ? 'Click once to start, again to finish.'
+      : shape === 'Line' ? 'Click each vertex, then double-click the last one to finish.'
+      : 'Click each corner, then click the first corner again to close the shape.';
+    toast(`${how} Shapes snap to nearby features.`, 'ok', 6000);
   });
 });
 
-document.getElementById('run-buffer')!.addEventListener('click', () => {
-  const layer = pick('buf-layer');
-  if (!layer) { toast('Pick a layer to buffer.', 'warn'); return; }
-  const radii = parseNumberList((document.getElementById('buf-radii') as HTMLInputElement).value);
-  if (!radii.length) { toast('Enter at least one radius in metres.', 'warn'); return; }
-  const dissolve = (document.getElementById('buf-dissolve') as HTMLInputElement).checked;
-
-  void run('Buffering…', () => {
-    const out = multiRingBuffer(layer.data, radii, dissolve);
-    const added = store.addLayer(`Buffer — ${layer.name}`, out, 'buffer');
-    added.style.classField = 'radius_m';
-    added.style.classRamp = 'blues';
-    added.style.fillOpacity = 0.3;
-    mapView.render();
-    showStats('Buffer', [
-      ['Source', layer.name],
-      ['Radii', radii.map((r) => metresLabel(r)).join(', ')],
-      ['Rings produced', String(out.features.length)],
-      ['Dissolved', dissolve ? 'Yes' : 'No'],
-    ]);
-  });
+const editBtn = document.getElementById('dz-edit')!;
+editBtn.addEventListener('click', () => {
+  const on = !editBtn.classList.contains('on');
+  digitizer.stop();
+  setDrawButton(on ? editBtn : null);
+  digitizer.toggleEdit(on);
 });
 
-document.getElementById('run-gap')!.addEventListener('click', () => {
-  const facilities = pick('gap-facilities');
-  if (!facilities) { toast('Pick a facility layer.', 'warn'); return; }
-  const area = pick('gap-area');
-  const threshold = Number((document.getElementById('gap-threshold') as HTMLInputElement).value);
-  const cell = Number((document.getElementById('gap-cell') as HTMLInputElement).value);
-
-  void run('Building coverage grid…', () => {
-    const res = coverageGap(facilities.data, area?.data ?? null, threshold, cell);
-    const added = store.addLayer(`Coverage gap — ${metresLabel(threshold)}`, res.grid, 'coverageGap');
-    added.style.classField = 'gap';
-    added.style.classRamp = 'heat';
-    added.style.fillOpacity = 0.55;
-    added.style.weight = 0;
-    mapView.render();
-    showStats('Coverage gap', [
-      ['Threshold', metresLabel(threshold)],
-      ['Cell size', metresLabel(cell)],
-      ['Cells analysed', res.totalCells.toLocaleString()],
-      ['Cells in gap', res.gapCells.toLocaleString()],
-      ['Area covered', `${fmt(res.coveredPct)}%`],
-      ['Gap area', `${fmt(res.gapAreaKm2)} km²`],
-    ]);
-  });
+document.getElementById('dz-stop')!.addEventListener('click', () => {
+  digitizer.stop();
+  setDrawButton(null);
 });
 
-document.getElementById('run-proximity')!.addEventListener('click', () => {
-  const a = pick('prox-a');
-  const b = pick('prox-b');
-  if (!a || !b) { toast('Pick both layers.', 'warn'); return; }
-  const radius = Number((document.getElementById('prox-radius') as HTMLInputElement).value);
-
-  void run('Counting neighbours…', () => {
-    const res = proximityCount(a.data, b.data, radius);
-    const added = store.addLayer(`${a.name} — ${b.name} within ${metresLabel(radius)}`, res.result, 'proximity');
-    added.style.classField = 'count_within';
-    added.style.classRamp = 'spectral';
-    added.style.labelField = 'count_within';
-    mapView.render();
-    showStats('Proximity count', [
-      ['Targets', `${a.data.features.length} (${a.name})`],
-      ['Counted', `${b.data.features.length} (${b.name})`],
-      ['Radius', metresLabel(radius)],
-      ['Targets with ≥1', `${res.withAny} (${fmt((res.withAny / a.data.features.length) * 100)}%)`],
-      ['Mean per target', fmt(res.mean, 2)],
-    ]);
-  });
-});
-
-document.getElementById('run-spatial-join')!.addEventListener('click', () => {
-  const zones = pick('sj-zones');
-  const points = pick('sj-points');
-  if (!zones || !points) { toast('Pick a zone layer and a point layer.', 'warn'); return; }
-
-  void run('Joining…', () => {
-    const res = zonalCount(zones.data, points.data);
-    const added = store.addLayer(`${zones.name} — count of ${points.name}`, res.result, 'zonalCount');
-    added.style.classField = 'point_count';
-    added.style.classRamp = 'viridis';
-    added.style.fillOpacity = 0.6;
-    added.style.labelField = 'point_count';
-    mapView.render();
-    showStats('Zonal count', [
-      ['Zones', String(res.result.features.length)],
-      ['Points', String(res.total)],
-      ['Outside every zone', String(res.unassigned)],
-    ]);
-  });
-});
-
-document.getElementById('run-kde')!.addEventListener('click', () => {
-  const layer = pick('kde-layer');
-  if (!layer) { toast('Pick a point layer.', 'warn'); return; }
-  const bw = Number((document.getElementById('kde-bandwidth') as HTMLInputElement).value);
-
-  void run('Computing kernel density…', () => {
-    const res = kernelDensity(layer.data, bw);
-    const added = store.addLayer(`Density — ${layer.name}`, res.grid, 'kde');
-    added.style.classField = 'intensity';
-    added.style.classRamp = 'heat';
-    added.style.fillOpacity = 0.6;
-    added.style.weight = 0;
-    mapView.render();
-    showStats('Kernel density', [
-      ['Points', String(layer.data.features.length)],
-      ['Bandwidth', metresLabel(bw)],
-      ['Cells', res.grid.features.length.toLocaleString()],
-      ['Peak density', fmt(res.max, 2)],
-    ]);
-  });
-});
-
-const probeBtn = document.getElementById('toggle-probe')!;
-probeBtn.addEventListener('click', () => {
-  probeActive = !probeActive;
-  probeBtn.textContent = probeActive ? 'Disable map probe' : 'Enable map probe';
-  probeBtn.classList.toggle('primary', probeActive);
-  document.getElementById('map')!.style.cursor = probeActive ? 'crosshair' : '';
-  if (!probeActive) { mapView.clearProbe(); document.getElementById('probe-result')!.classList.add('hidden'); }
-  else toast('Click anywhere on the map.');
-});
-
-mapView.onMapClick = (latlng: L.LatLng) => {
-  if (!probeActive) return;
-  const layer = pick('np-layer');
-  if (!layer) { toast('Pick a facility layer first.', 'warn'); return; }
-
-  const res = nearestFacility([latlng.lng, latlng.lat], layer.data, layer.style.labelField);
-  const box = document.getElementById('probe-result')!;
-  if (!res) { box.classList.remove('hidden'); box.innerHTML = 'No facility found.'; return; }
-
-  mapView.showProbe([latlng.lat, latlng.lng], [res.coord[1], res.coord[0]], res.name);
-  box.classList.remove('hidden');
-  box.innerHTML = `
-    <div>Nearest: <b>${escapeHtml(res.name)}</b></div>
-    <div>Straight-line distance: <b>${metresLabel(res.distance)}</b></div>
-    <div style="color:var(--text-3);margin-top:4px;">Clicked ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}</div>`;
-};
+const dzTarget = document.getElementById('dz-target') as HTMLSelectElement;
+function renderDigitizeTargets(): void {
+  const prev = digitizer.getTargetId();
+  dzTarget.innerHTML =
+    '<option value="">New layer…</option>' +
+    store.layers.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+  if (prev && store.layer(prev)) dzTarget.value = prev;
+}
+dzTarget.addEventListener('change', () => digitizer.setTarget(dzTarget.value || null));
 
 /* ------------------------------------------------------------------ */
 /* Export (map mode)                                                   */
@@ -877,7 +749,7 @@ projectInput.addEventListener('change', async () => {
 
 store.emit();
 mapView.render();
-mapView.map.setView([20, 10], 3);
+mapView.map.setView([31.52, 74.35], 11);
 
 // Open on the Data tab: with no layers yet, that is where the work starts.
 (document.querySelector('.panel-tabs button[data-panel="data"]') as HTMLButtonElement | null)?.click();
@@ -885,6 +757,6 @@ mapView.map.setView([20, 10], 3);
 showStats('Getting started', [
   ['1. Find a place', 'Search any city'],
   ['2. Download', 'Hospitals, roads, more'],
-  ['3. Analyse', 'Service areas, gaps'],
+  ['3. Analyse', 'Toolbox in the Analysis tab'],
 ]);
-toast('Search a place, download OpenStreetMap data for it, then analyse. Or load the Lahore sample.', 'ok', 9000);
+toast('Opens on Lahore. Search any place in the Data tab, download OSM data, then use the Analysis toolbox.', 'ok', 9000);

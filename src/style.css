@@ -369,3 +369,35 @@ table.attr td { color: var(--text-2); font-family: var(--mono); font-size: 10.5p
 .place-hit small { color: var(--text-3); display: block; font-size: 10px; }
 
 .el [contenteditable="true"] { outline: 1.5px dashed var(--accent); cursor: text; }
+
+/* ---------- Digitizing ---------- */
+#digitize-bar {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  z-index: 600; display: flex; align-items: center; gap: 4px;
+  background: rgba(21, 27, 34, 0.94); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 5px 8px;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.4);
+}
+.dz-label { font: 700 9.5px var(--sans); letter-spacing: 0.7px; text-transform: uppercase; color: var(--text-3); margin-right: 4px; }
+.dz-btn {
+  background: var(--bg-3); border: 1px solid var(--line); color: var(--text-2);
+  border-radius: 4px; padding: 5px 9px; font: 600 11px var(--sans); cursor: pointer;
+}
+.dz-btn:hover { color: var(--text); border-color: #3a4756; }
+.dz-btn.on { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+.dz-sep { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
+.dz-select {
+  background: var(--bg-3); border: 1px solid var(--line); color: var(--text-2);
+  border-radius: 4px; padding: 5px 6px; font: 500 11px var(--sans); max-width: 150px;
+}
+
+/* ---------- Toolbox ---------- */
+.tool-item .layer-name { font-size: 11.5px; }
+.tool-modal { width: 430px; }
+.tool-modal .modal-body { padding-top: 12px; }
+.param-hint { display: block; color: var(--text-3); font-size: 10.5px; margin-top: 3px; line-height: 1.4; }
+.tool-actions { display: flex; gap: 8px; margin-top: 16px; }
+.tool-actions .btn { margin-top: 0; }
+
+/* Geoman controls hidden — the app has its own toolbar */
+.leaflet-pm-toolbar { display: none !important; }

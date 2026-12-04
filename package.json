@@ -10,13 +10,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@geoman-io/leaflet-geoman-free": "^2.20.8",
     "@tmcw/togeojson": "^5.8.1",
     "@turf/turf": "^7.1.0",
+    "@types/proj4": "^2.5.6",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
     "leaflet": "^1.9.4",
     "osmtogeojson": "^3.0.0-beta.5",
     "papaparse": "^5.4.1",
+    "proj4": "^2.23.0",
     "shpjs": "^6.1.0"
   },
   "devDependencies": {

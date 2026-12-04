@@ -172,5 +172,15 @@ export function busy(on: boolean, text = 'Working…'): void {
   box?.classList.toggle('hidden', busyDepth === 0);
 }
 
+/**
+ * Update the overlay's caption without touching the counter. Progress
+ * reporting must not look like another request to show the overlay, or the
+ * counter never returns to zero and the spinner stays up for good.
+ */
+export function busyMessage(text: string): void {
+  const label = document.getElementById('busy-text');
+  if (label && busyDepth > 0) label.textContent = text;
+}
+
 /** Let the browser paint before a long synchronous task. */
 export const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));

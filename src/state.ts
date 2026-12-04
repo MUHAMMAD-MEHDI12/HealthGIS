@@ -69,6 +69,22 @@ class Store {
     return this.layers.find((l) => l.id === id);
   }
 
+  /**
+   * Recompute a layer's geometry type from its current features. A layer that
+   * starts empty — a digitizing target, say — would otherwise keep whatever
+   * type was guessed when it held nothing, and never show up as a valid input
+   * for the tools that need polygons or lines.
+   */
+  refreshKind(id: string): void {
+    const layer = this.layer(id);
+    if (!layer) return;
+    const kind = detectKind(layer.data);
+    if (kind === layer.kind) return;
+    layer.kind = kind;
+    if (kind === 'polygon' && layer.style.fillOpacity > 0.8) layer.style.fillOpacity = 0.3;
+    this.emit();
+  }
+
   moveLayer(fromId: string, toId: string): void {
     const from = this.layers.findIndex((l) => l.id === fromId);
     const to = this.layers.findIndex((l) => l.id === toId);

@@ -223,12 +223,19 @@ export class LayoutComposer {
       case 'text':
       case 'credits': {
         const align = String(p.align ?? (el.kind === 'title' ? 'center' : 'left'));
-        const weight = el.kind === 'title' ? 700 : el.kind === 'subtitle' ? 500 : 400;
+        const fallbackWeight = el.kind === 'title' ? 700 : el.kind === 'subtitle' ? 500 : 400;
+        const weight = p.weight ?? fallbackWeight;
+        const justify = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
+        const deco = p.underline ? 'underline' : 'none';
+        const spacing = Number(p.letterSpacing ?? 0);
         return `<div style="${font}width:100%;height:100%;display:flex;align-items:${
-          p.valign ?? 'center'};justify-content:${align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start'};
+          p.valign ?? 'center'};justify-content:${justify};
           padding:2mm;box-sizing:border-box;background:${p.bg ?? 'transparent'};">
-          <div style="font-size:${p.size ?? 14}pt;font-weight:${weight};line-height:1.3;text-align:${align};white-space:pre-wrap;">${
-            escapeHtml(String(p.text ?? ''))}</div></div>`;
+          <div style="font-size:${p.size ?? 14}pt;font-weight:${weight};
+            font-style:${p.italic ? 'italic' : 'normal'};text-decoration:${deco};
+            text-transform:${p.transform ?? 'none'};
+            letter-spacing:${spacing}pt;line-height:${p.lineHeight ?? 1.3};
+            text-align:${align};white-space:pre-wrap;">${escapeHtml(String(p.text ?? ''))}</div></div>`;
       }
 
       case 'legend':
