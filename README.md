@@ -12,6 +12,8 @@ A browser-based GIS for health accessibility analysis and publication-ready map 
 
 Load your data, style it, and analyse it.
 
+**Works anywhere in the world.** Search any city, district or address (Nominatim), then download live OpenStreetMap data for the current view: hospitals, clinics and doctors, pharmacies, schools, fast food, restaurants and cafes, the driving or walking road network, buildings, residential land use, administrative boundaries, and rivers and water. Downloads are tried across three public Overpass mirrors in turn, tags are trimmed to the ones that matter for analysis, and the extent is refused above 10,000 km² because the query would time out.
+
 **Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
 
 **Analysis tools**
@@ -40,6 +42,8 @@ A print composer in the spirit of the QGIS layout designer. Add elements, drag t
 
 **Available elements** — map frame, inset map, title, subtitle, text box, legend, scale bar, north arrow, grid/graticule, table, source/credits, rectangle, line, image, neatline.
 
+**Titles** — set the title, subtitle and credits from the sidebar, or double-click any text on the page to edit it in place. Nothing is hard-coded to a particular city.
+
 Each element exposes its own properties: fonts, sizes, colours, alignment, borders, backgrounds, scale-bar divisions and style, five north-arrow designs with free rotation, table row/column limits, and exact X/Y/width/height in millimetres.
 
 **Pages** — A4, A3, A2, Letter and a 900 × 600 mm poster, portrait or landscape, with snap-to-grid and margin guides.
@@ -50,7 +54,7 @@ Each element exposes its own properties: fonts, sizes, colours, alignment, borde
 
 ## The demo data is dummy data
 
-The app loads a sample Lahore dataset on first run so the tools have something to work on: hospitals, fast-food clusters, a road network, a study-area boundary and six schematic zones.
+The app opens on a world view with no layers; the Lahore sample is loaded on demand from the Data tab, for offline demonstrations and teaching. It contains: hospitals, fast-food clusters, a road network, a study-area boundary and six schematic zones.
 
 **These coordinates are approximate and were assembled to exercise the software. They are not surveyed, not official, and the "zones" are not administrative boundaries.**
 
@@ -73,7 +77,9 @@ Build for production with `npm run build`; the static site lands in `dist/`.
 
 ## Stack
 
-TypeScript (strict) · Vite · Leaflet · Turf.js · PapaParse · shpjs · togeojson · html2canvas · jsPDF
+TypeScript (strict) · Vite · Leaflet · Turf.js · PapaParse · shpjs · togeojson · osmtogeojson · html2canvas · jsPDF
+
+Live data comes from the public Nominatim and Overpass APIs. No key, no account, no server of mine in between — the browser talks to them directly.
 
 The routing engine — graph construction, spatial index, binary-heap Dijkstra — is written from scratch in `src/analysis/graph.ts`. Everything runs client-side; no data you load ever leaves your browser.
 
@@ -83,7 +89,7 @@ The routing engine — graph construction, spatial index, binary-heap Dijkstra �
 src/
   analysis/   graph.ts (routing engine), tools.ts (all spatial analysis)
   data/       demo.ts (dummy Lahore dataset)
-  io/         importers.ts, exporters.ts
+  io/         importers.ts, exporters.ts, osm.ts (Nominatim + Overpass)
   layout/     composer.ts (print layout designer)
   map/        mapView.ts (Leaflet rendering, symbology, graticule, scale bar)
   ui/         properties.ts (element property editor)

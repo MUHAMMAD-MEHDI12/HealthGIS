@@ -79,7 +79,34 @@
         <!-- Data -->
         <div class="panel-body hidden" data-panel-body="data">
           <div class="panel-section">
-            <h3>Add data</h3>
+            <h3>Find a place</h3>
+            <p class="note">Search anywhere in the world, then download OpenStreetMap data for the view.</p>
+            <div class="search-row">
+              <input type="text" id="place-search" class="control" placeholder="City, district or address…" />
+              <button id="place-go" class="btn">Go</button>
+            </div>
+            <ul id="place-results" class="layer-list hidden"></ul>
+          </div>
+
+          <div class="panel-section">
+            <div class="section-head">
+              <h3>Download from OpenStreetMap</h3>
+              <span class="hint" id="osm-area">—</span>
+            </div>
+            <div id="osm-presets" class="osm-grid"></div>
+            <label class="check-row" style="margin-top:8px;">
+              <input type="checkbox" id="osm-use-view" checked />
+              <span>Use current map view as the extent</span>
+            </label>
+            <button id="osm-fetch" class="btn primary">Download selected layers</button>
+            <p class="note" id="osm-note" style="margin-top:8px;">
+              Data &copy; OpenStreetMap contributors (ODbL), served by public Overpass instances.
+              Keep the area modest — a whole province will time out.
+            </p>
+          </div>
+
+          <div class="panel-section">
+            <h3>Add your own data</h3>
             <div id="dropzone" class="dropzone">
               <strong>Drop files here</strong>
               <span>GeoJSON · CSV · KML · GPX · Shapefile (.zip)</span>
@@ -213,6 +240,13 @@
     <!-- ================= LAYOUT MODE ================= -->
     <section id="layout-mode" class="mode-pane">
       <aside id="layout-panel">
+        <div class="panel-section">
+          <h3>Map titles</h3>
+          <label>Title<input type="text" id="layout-title" class="control" placeholder="Your map title" /></label>
+          <label>Subtitle<input type="text" id="layout-subtitle" class="control" placeholder="Subtitle or study area" /></label>
+          <label>Source / credits<input type="text" id="layout-credits" class="control" placeholder="Data source, author, date" /></label>
+          <p class="note" style="margin-top:6px;">These update the matching elements on the page. You can also double-click any text on the page to edit it there.</p>
+        </div>
         <div class="panel-section">
           <h3>Page</h3>
           <label>Size

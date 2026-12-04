@@ -347,3 +347,25 @@ table.attr td { color: var(--text-2); font-family: var(--mono); font-size: 10.5p
   text-shadow: 0 0 2px rgba(255,255,255,0.9);
 }
 .leaflet-tooltip.feature-label::before { display: none; }
+
+/* ---------- Data tab: search + OSM presets ---------- */
+.search-row { display: flex; gap: 6px; align-items: stretch; }
+.search-row .control { margin-top: 0; }
+.search-row .btn { width: auto; margin-top: 0; padding: 0 14px; flex: 0 0 auto; }
+
+.osm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.osm-chip {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg-3); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); padding: 7px 8px;
+  font-size: 11px; color: var(--text-2); cursor: pointer;
+}
+.osm-chip:hover { border-color: #3a4756; color: var(--text); }
+.osm-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.osm-chip input { accent-color: var(--accent); margin: 0; flex: 0 0 auto; }
+.osm-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.place-hit { display: block; padding: 7px 8px; font-size: 11.5px; line-height: 1.4; white-space: normal; }
+.place-hit small { color: var(--text-3); display: block; font-size: 10px; }
+
+.el [contenteditable="true"] { outline: 1.5px dashed var(--accent); cursor: text; }

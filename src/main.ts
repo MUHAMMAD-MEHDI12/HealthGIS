@@ -8,6 +8,10 @@ import { importFile } from './io/importers';
 import { exportCSV, exportGeoJSON } from './io/exporters';
 import { demoLayers } from './data/demo';
 import {
+  OSM_PRESETS, bboxAreaKm2, fetchOsm, searchPlace, tidyProperties,
+  type BBox, type OsmPreset,
+} from './io/osm';
+import {
   coverageGap, kernelDensity, lineLengthKm, multiRingBuffer,
   nearestFacility, proximityCount, serviceArea, zonalCount,
 } from './analysis/tools';
@@ -33,7 +37,9 @@ store.subscribe(() => {
   renderProperties(document.getElementById('element-props')!, () => {
     composer.render();
     renderElementList();
+    syncTitleFields();
   });
+  syncTitleFields();
 });
 
 /* ------------------------------------------------------------------ */
@@ -285,6 +291,148 @@ document.getElementById('clear-all')!.addEventListener('click', () => {
   mapView.render();
   composer.refreshFrames();
 });
+
+
+/* ------------------------------------------------------------------ */
+/* Place search and OpenStreetMap download                             */
+/* ------------------------------------------------------------------ */
+
+const selectedPresets = new Set<string>(['hospitals', 'roads_drive']);
+
+function renderOsmPresets(): void {
+  const host = document.getElementById('osm-presets')!;
+  host.innerHTML = OSM_PRESETS.map((p) => `
+    <label class="osm-chip${selectedPresets.has(p.id) ? ' on' : ''}" data-id="${p.id}" title="${escapeHtml(p.hint)}">
+      <input type="checkbox"${selectedPresets.has(p.id) ? ' checked' : ''} />
+      <span>${escapeHtml(p.label)}</span>
+    </label>`).join('');
+
+  host.querySelectorAll<HTMLElement>('.osm-chip').forEach((chip) => {
+    const input = chip.querySelector('input') as HTMLInputElement;
+    input.addEventListener('change', () => {
+      const id = chip.dataset.id!;
+      if (input.checked) selectedPresets.add(id); else selectedPresets.delete(id);
+      chip.classList.toggle('on', input.checked);
+    });
+  });
+}
+renderOsmPresets();
+
+function currentBBox(): BBox {
+  const b = mapView.map.getBounds();
+  return { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
+}
+
+function updateAreaBadge(): void {
+  const el = document.getElementById('osm-area');
+  if (!el) return;
+  const km2 = bboxAreaKm2(currentBBox());
+  if (km2 > 10000) {
+    el.textContent = 'zoom in to download';
+    el.style.color = 'var(--warn)';
+  } else {
+    el.textContent = `${fmt(km2, 0)} km² in view`;
+    el.style.color = km2 > 2500 ? 'var(--warn)' : '';
+  }
+}
+mapView.map.on('moveend zoomend', updateAreaBadge);
+updateAreaBadge();
+
+const placeInput = document.getElementById('place-search') as HTMLInputElement;
+const placeResults = document.getElementById('place-results')!;
+
+async function doPlaceSearch(): Promise<void> {
+  const q = placeInput.value.trim();
+  if (q.length < 2) { toast('Type a place name first.', 'warn'); return; }
+  busy(true, 'Searching…');
+  try {
+    const hits = await searchPlace(q);
+    if (!hits.length) { toast(`Nothing found for “${q}”.`, 'warn'); placeResults.classList.add('hidden'); return; }
+    placeResults.classList.remove('hidden');
+    placeResults.innerHTML = hits.map((h, i) => `
+      <li class="layer-item" data-i="${i}">
+        <span class="place-hit">${escapeHtml(h.name.split(',').slice(0, 3).join(', '))}
+          <small>${escapeHtml(h.type)} · ${escapeHtml(h.name.split(',').slice(-2).join(',').trim())}</small>
+        </span>
+      </li>`).join('');
+    placeResults.querySelectorAll<HTMLElement>('.layer-item').forEach((node) => {
+      node.addEventListener('click', () => {
+        const h = hits[Number(node.dataset.i)];
+        mapView.map.fitBounds([[h.bbox[0], h.bbox[1]], [h.bbox[2], h.bbox[3]]], { maxZoom: 14 });
+        placeResults.classList.add('hidden');
+        placeInput.value = h.name.split(',')[0];
+        setTimeout(updateAreaBadge, 400);
+      });
+    });
+  } catch (err) {
+    toast(`Place search failed: ${(err as Error).message}`, 'error', 7000);
+  } finally {
+    busy(false);
+  }
+}
+
+document.getElementById('place-go')!.addEventListener('click', () => void doPlaceSearch());
+placeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') void doPlaceSearch(); });
+
+document.getElementById('osm-fetch')!.addEventListener('click', async () => {
+  const presets = OSM_PRESETS.filter((p) => selectedPresets.has(p.id));
+  if (!presets.length) { toast('Tick at least one data type.', 'warn'); return; }
+
+  const bbox = currentBBox();
+  const km2 = bboxAreaKm2(bbox);
+  if (km2 > 10000) {
+    toast(`That view covers ${fmt(km2, 0)} km² — too large for Overpass. Zoom in and try again.`, 'error', 8000);
+    return;
+  }
+  if (km2 > 2500 && !confirm(`This view covers about ${fmt(km2, 0)} km². Large downloads often time out. Continue?`)) return;
+
+  busy(true, 'Contacting OpenStreetMap…');
+  let added = 0;
+  try {
+    for (const preset of presets) {
+      busy(true, `Downloading ${preset.label.toLowerCase()}…`);
+      await nextFrame();
+      try {
+        const raw = await fetchOsm(preset, bbox, {
+          onProgress: (m) => busy(true, `${preset.label}: ${m}`),
+        });
+        const data = tidyProperties(raw, { source: 'OpenStreetMap contributors (ODbL)' });
+        if (!data.features.length) { toast(`No ${preset.label.toLowerCase()} found in this view.`, 'warn'); continue; }
+        const layer = store.addLayer(preset.label, data, 'osm', { style: styleForPreset(preset) as never });
+        added++;
+        toast(`${layer.name}: ${data.features.length} features.`);
+        mapView.render();
+      } catch (err) {
+        toast(`${preset.label}: ${(err as Error).message}`, 'error', 8000);
+      }
+    }
+  } finally {
+    busy(false);
+  }
+  if (added) {
+    store.emit();
+    mapView.render();
+  }
+});
+
+/** Sensible cartography per OSM layer type, so downloads land looking right. */
+function styleForPreset(p: OsmPreset): Record<string, unknown> {
+  switch (p.id) {
+    case 'hospitals':   return { color: '#ffffff', fillColor: '#2f6b1f', weight: 1.6, radius: 5, fillOpacity: 1 };
+    case 'clinics':     return { color: '#ffffff', fillColor: '#1d7fa8', weight: 1.3, radius: 4, fillOpacity: 1 };
+    case 'pharmacies':  return { color: '#ffffff', fillColor: '#7c3aed', weight: 1.2, radius: 3.4, fillOpacity: 1 };
+    case 'schools':     return { color: '#ffffff', fillColor: '#b45309', weight: 1.2, radius: 3.6, fillOpacity: 1 };
+    case 'fastfood':    return { color: '#ffffff', fillColor: '#d97706', weight: 1.2, radius: 3.4, fillOpacity: 1 };
+    case 'restaurants': return { color: '#ffffff', fillColor: '#be123c', weight: 1.2, radius: 3.2, fillOpacity: 1 };
+    case 'roads_drive':
+    case 'roads_walk':  return { color: '#8c959d', weight: 1.1, opacity: 0.85, fillOpacity: 0 };
+    case 'buildings':   return { color: '#b9b2a6', fillColor: '#d9d2c6', weight: 0.3, fillOpacity: 0.7 };
+    case 'landuse_residential': return { color: '#c7bfae', fillColor: '#efe9dc', weight: 0.6, fillOpacity: 0.6 };
+    case 'admin':       return { color: '#5b666f', weight: 1.6, fillOpacity: 0, dashArray: '6 4' };
+    case 'water':       return { color: '#7fb4d6', fillColor: '#bcdcf0', weight: 0.8, fillOpacity: 0.8 };
+    default:            return {};
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Attribute table                                                     */
@@ -615,6 +763,28 @@ function renderElementList(): void {
   });
 }
 
+const TITLE_FIELDS: Array<[string, ElementKind]> = [
+  ['layout-title', 'title'],
+  ['layout-subtitle', 'subtitle'],
+  ['layout-credits', 'credits'],
+];
+
+for (const [inputId, kind] of TITLE_FIELDS) {
+  const input = document.getElementById(inputId) as HTMLInputElement | null;
+  input?.addEventListener('input', () => {
+    composer.setTextFor(kind, input.value);
+    renderElementList();
+  });
+}
+
+/** Keep the sidebar fields in step with what is on the page. */
+function syncTitleFields(): void {
+  for (const [inputId, kind] of TITLE_FIELDS) {
+    const input = document.getElementById(inputId) as HTMLInputElement | null;
+    if (input && document.activeElement !== input) input.value = composer.textFor(kind);
+  }
+}
+
 function seedDefaultLayout(): void {
   composer.add('neatline');
   composer.add('map');
@@ -627,6 +797,7 @@ function seedDefaultLayout(): void {
   store.selectedElementId = null;
   composer.render();
   renderElementList();
+  syncTitleFields();
 }
 
 document.getElementById('export-png')!.addEventListener('click', () => {
@@ -705,13 +876,15 @@ projectInput.addEventListener('change', async () => {
 /* ------------------------------------------------------------------ */
 
 store.emit();
-for (const d of demoLayers().reverse()) {
-  store.addLayer(d.name, d.data, undefined, { style: d.style as never, visible: d.visible });
-}
 mapView.render();
-mapView.map.setView([31.52, 74.35], 11);
-showStats('Welcome', [
-  ['Layers loaded', String(store.layers.length)],
-  ['Data', 'Dummy demo — replace before publishing'],
+mapView.map.setView([20, 10], 3);
+
+// Open on the Data tab: with no layers yet, that is where the work starts.
+(document.querySelector('.panel-tabs button[data-panel="data"]') as HTMLButtonElement | null)?.click();
+
+showStats('Getting started', [
+  ['1. Find a place', 'Search any city'],
+  ['2. Download', 'Hospitals, roads, more'],
+  ['3. Analyse', 'Service areas, gaps'],
 ]);
-toast('HealthGIS ready. Demo data is approximate — load your own in the Data tab.', 'warn', 7000);
+toast('Search a place, download OpenStreetMap data for it, then analyse. Or load the Lahore sample.', 'ok', 9000);

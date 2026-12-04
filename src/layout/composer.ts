@@ -386,6 +386,32 @@ export class LayoutComposer {
   /* ---------------- interaction ---------------- */
 
   private bindGlobalEvents(): void {
+    // Double-click a text element to edit it in place.
+    this.page.addEventListener('dblclick', (e) => {
+      const node = (e.target as HTMLElement).closest<HTMLElement>('.el');
+      if (!node) return;
+      const el = store.element(node.dataset.id ?? null);
+      if (!el || !['title', 'subtitle', 'text', 'credits'].includes(el.kind)) return;
+
+      const target = node.querySelector<HTMLElement>('.el-content > div > div');
+      if (!target) return;
+      target.setAttribute('contenteditable', 'true');
+      target.focus();
+      document.getSelection()?.selectAllChildren(target);
+
+      const finish = () => {
+        el.props.text = target.innerText.replace(/\u00a0/g, ' ');
+        target.removeAttribute('contenteditable');
+        this.render();
+        store.emit();
+      };
+      target.addEventListener('blur', finish, { once: true });
+      target.addEventListener('keydown', (ev) => {
+        if ((ev as KeyboardEvent).key === 'Escape') { target.blur(); }
+      });
+      e.stopPropagation();
+    });
+
     this.page.addEventListener('pointerdown', (e) => {
       const target = e.target as HTMLElement;
       const elNode = target.closest<HTMLElement>('.el');
@@ -572,6 +598,22 @@ export class LayoutComposer {
     toast('Exported SVG. Map frames are embedded as raster images.');
   }
 
+  /** Set the text of the first element of a kind, creating it when absent. */
+  setTextFor(kind: ElementKind, text: string): void {
+    let el = store.elements.find((e) => e.kind === kind);
+    if (!el) {
+      if (!text.trim()) return;
+      el = this.add(kind);
+    }
+    el.props.text = text;
+    this.render();
+  }
+
+  textFor(kind: ElementKind): string {
+    const el = store.elements.find((e) => e.kind === kind);
+    return String(el?.props.text ?? '');
+  }
+
   invalidateFrames(): void {
     for (const m of this.frames.values()) m.invalidateSize();
   }
@@ -605,10 +647,10 @@ function defaultsFor(kind: ElementKind, pw: number, ph: number):
         props: { basemap: DEFAULT_BASEMAP, borderWidth: 1, borderColor: '#333333', lat: 30.5, lng: 71.5, zoom: 6 } };
     case 'title':
       return { x: m, y: 8, w: pw - 2 * m, h: 12,
-        props: { text: 'Health Facility Accessibility — Lahore', size: 18, align: 'center', color: '#111111' } };
+        props: { text: 'Untitled map', size: 18, align: 'center', color: '#111111' } };
     case 'subtitle':
       return { x: m, y: 20, w: pw - 2 * m, h: 8,
-        props: { text: 'Network service areas and coverage gaps', size: 11, align: 'center', color: '#444444' } };
+        props: { text: 'Subtitle', size: 11, align: 'center', color: '#444444' } };
     case 'text':
       return { x: pw - 50, y: 90, w: 40, h: 25,
         props: { text: 'Notes…', size: 8, align: 'left', valign: 'flex-start', color: '#111111' } };
@@ -628,7 +670,7 @@ function defaultsFor(kind: ElementKind, pw: number, ph: number):
       return { x: pw - 50, y: 95, w: 40, h: 38, props: { rows: 8, cols: 3, size: 6 } };
     case 'credits':
       return { x: m, y: ph - 12, w: pw - 2 * m - 30, h: 8,
-        props: { text: 'Data: user supplied · Basemap: Esri, HERE, Garmin, © OpenStreetMap contributors · Produced with HealthGIS',
+        props: { text: 'Data: © OpenStreetMap contributors (ODbL) · Basemap: Esri, HERE, Garmin · Produced with HealthGIS',
           size: 6.5, align: 'left', color: '#555555' } };
     case 'rect':
       return { x: 40, y: 60, w: 50, h: 30, props: { fill: 'rgba(255,255,255,0.85)', borderColor: '#333333', borderWidth: 1, radius: 0 } };
