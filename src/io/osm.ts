@@ -163,6 +163,12 @@ export interface FetchOptions {
   timeoutMs?: number;
 }
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** When the last request went out, so consecutive downloads do not hammer a mirror. */
+let lastRequestAt = 0;
+const MIN_GAP_MS = 1200;
+
 export async function fetchOsm(
   preset: OsmPreset,
   bbox: BBox,
@@ -175,39 +181,78 @@ export async function fetchOsm(
   let lastError: Error | null = null;
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
-    try {
-      opts.onProgress?.(`Querying ${new URL(endpoint).hostname}…`);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 90000);
+    const host = new URL(endpoint).hostname;
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        body: new URLSearchParams({ data: ql }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+    // Two attempts per mirror: a rate limit usually clears within seconds.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const since = Date.now() - lastRequestAt;
+      if (since < MIN_GAP_MS) await sleep(MIN_GAP_MS - since);
 
-      if (res.status === 429 || res.status === 504) {
-        lastError = new Error(`${new URL(endpoint).hostname} is busy (HTTP ${res.status}).`);
-        continue;
+      try {
+        opts.onProgress?.(attempt ? `Retrying ${host}…` : `Querying ${host}…`);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 90000);
+        lastRequestAt = Date.now();
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          body: new URLSearchParams({ data: ql }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (res.status === 429 || res.status === 504 || res.status === 503) {
+          lastError = new Error(`${host} is busy (HTTP ${res.status}).`);
+          if (attempt === 0) { await sleep(2500); continue; }
+          break;
+        }
+        if (!res.ok) {
+          lastError = new Error(`${host} returned HTTP ${res.status}.`);
+          break;
+        }
+
+        // Overpass answers an error with an XML document and a 200 status, so
+        // the body has to be inspected rather than trusted.
+        const text = await res.text();
+        const trimmed = text.trimStart();
+        if (!trimmed.startsWith('{')) {
+          const reason = remarkOf(trimmed);
+          lastError = new Error(`${host}: ${reason}`);
+          if (attempt === 0 && /rate.?limit|too many|slot/i.test(reason)) { await sleep(3000); continue; }
+          break;
+        }
+
+        const json = JSON.parse(text) as { remark?: string };
+        if (json.remark && /error|exceeded|timed out/i.test(json.remark)) {
+          lastError = new Error(`${host}: ${json.remark}`);
+          break;
+        }
+
+        const geo = osmtogeojson(json) as FeatureCollection;
+        return preset.centroid ? toPoints(geo) : geo;
+      } catch (err) {
+        const e = err as Error;
+        lastError = e.name === 'AbortError'
+          ? new Error('The query timed out — try a smaller area.')
+          : e;
+        break;
       }
-      if (!res.ok) {
-        lastError = new Error(`${new URL(endpoint).hostname} returned HTTP ${res.status}.`);
-        continue;
-      }
-
-      const json = await res.json();
-      const geo = osmtogeojson(json) as FeatureCollection;
-      return preset.centroid ? toPoints(geo) : geo;
-    } catch (err) {
-      const e = err as Error;
-      lastError = e.name === 'AbortError'
-        ? new Error('The query timed out — try a smaller area.')
-        : e;
     }
   }
 
-  throw lastError ?? new Error('Every Overpass endpoint refused the request.');
+  throw new Error(
+    `${lastError?.message ?? 'Every Overpass mirror refused the request.'} ` +
+    'Public Overpass mirrors limit how often one address may query them — wait a minute and try again, or download one layer at a time.',
+  );
+}
+
+/** Pull the human-readable reason out of an Overpass XML error document. */
+function remarkOf(xml: string): string {
+  const remark = /<remark>\s*([\s\S]*?)\s*<\/remark>/i.exec(xml);
+  if (remark) return remark[1].replace(/\s+/g, ' ').slice(0, 200);
+  if (/rate_limited|Rate limit/i.test(xml)) return 'rate limited — too many requests from this address.';
+  if (/<html/i.test(xml)) return 'returned a web page instead of data (the mirror may be down).';
+  return 'returned an error document instead of data.';
 }
 
 /** Collapse polygons and lines to a representative point. */
