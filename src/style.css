@@ -202,15 +202,22 @@ select.control { cursor: pointer; }
 
 .busy {
   position: absolute; inset: 0; z-index: 900;
-  display: flex; align-items: center; justify-content: center; gap: 12px;
+  display: flex; align-items: center; justify-content: center;
   background: rgba(15, 20, 25, 0.62); backdrop-filter: blur(2px);
   font-size: 13px; color: var(--text);
 }
+.busy-card {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 20px 26px; min-width: 240px; text-align: center;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+}
+.busy-card #busy-text { line-height: 1.45; }
+.busy-card .btn { width: auto; padding: 5px 16px; margin-top: 2px; }
 .busy.dismissible { cursor: pointer; }
-.busy.dismissible::after {
-  content: 'Taking a while — click anywhere to dismiss';
-  position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%);
-  font-size: 11px; color: var(--text-3); white-space: nowrap;
+.busy.dismissible .busy-card::after {
+  content: 'Taking a while — Cancel stops it';
+  font-size: 10.5px; color: var(--text-3);
 }
 
 .spinner {
@@ -408,3 +415,12 @@ table.attr td { color: var(--text-2); font-family: var(--mono); font-size: 10.5p
 
 /* Geoman controls hidden — the app has its own toolbar */
 .leaflet-pm-toolbar { display: none !important; }
+
+/* A selected map frame accepts the wheel and says so */
+.el-content.frame-active::after {
+  content: 'drag to pan · scroll to zoom';
+  position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%);
+  background: rgba(17, 24, 32, 0.78); color: #fff;
+  font: 500 9px var(--sans); padding: 2px 7px; border-radius: 3px;
+  pointer-events: none; z-index: 5; white-space: nowrap;
+}

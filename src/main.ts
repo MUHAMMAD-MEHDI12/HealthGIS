@@ -15,6 +15,8 @@ import { selectWithin } from './analysis/outbreak';
 import { bboxOf } from './util';
 import { nearestFacility } from './analysis/tools';
 import { renderToolbox } from './ui/toolbox';
+import { cancelWork, runInWorker } from './analysis/runner';
+import type { Feature } from 'geojson';
 import { Digitizer, type DrawShape } from './map/digitize';
 import type { ElementKind, Layer, Orientation, PageSize } from './types';
 import {
@@ -34,6 +36,7 @@ store.subscribe(() => {
   renderLayerList();
   renderDigitizeTargets();
   renderExtentOptions();
+  renderGeoSelects();
   renderLayerSelects();
   renderSymbology();
   renderElementList();
@@ -520,6 +523,12 @@ function openModal(title: string, bodyHtml: string): void {
   mapView.render();
 });
 
+document.getElementById('busy-cancel')!.addEventListener('click', () => {
+  cancelWork();
+  busyReset();
+  toast('Analysis cancelled.', 'warn');
+});
+
 /** Run work behind the busy overlay, surfacing failures as a toast. */
 async function run(label: string, fn: () => void): Promise<void> {
   busy(true, label);
@@ -528,6 +537,147 @@ async function run(label: string, fn: () => void): Promise<void> {
   catch (err) { toast((err as Error).message, 'error', 7000); }
   finally { busy(false); }
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Your location                                                       */
+/* ------------------------------------------------------------------ */
+
+let myPosition: [number, number] | null = null;
+
+const geoResult = document.getElementById('geo-result')!;
+const geoTarget = document.getElementById('geo-target') as HTMLSelectElement;
+const geoRoads = document.getElementById('geo-roads') as HTMLSelectElement;
+
+function renderGeoSelects(): void {
+  const points = store.layers.filter((l) => l.kind === 'point');
+  const lines = store.layers.filter((l) => l.kind === 'line');
+  const prevT = geoTarget.value;
+  const prevR = geoRoads.value;
+  geoTarget.innerHTML = points.length
+    ? points.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('')
+    : '<option value="">— no point layer —</option>';
+  geoRoads.innerHTML = lines.length
+    ? lines.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('')
+    : '<option value="">— no road layer —</option>';
+  if (points.some((l) => l.id === prevT)) geoTarget.value = prevT;
+  if (lines.some((l) => l.id === prevR)) geoRoads.value = prevR;
+}
+
+document.getElementById('geo-locate')!.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    toast('This browser does not offer location access.', 'error');
+    return;
+  }
+  busy(true, 'Asking your browser for your location…');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      busyReset();
+      const { latitude, longitude, accuracy } = pos.coords;
+      myPosition = [longitude, latitude];
+
+      const existing = store.layers.find((l) => l.name === 'My location');
+      if (existing) store.removeLayer(existing.id);
+
+      const layer = store.addLayer('My location', {
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [longitude, latitude] },
+          properties: {
+            name: 'My location',
+            accuracy_m: Math.round(accuracy),
+            recorded: new Date().toISOString(),
+          },
+        }],
+      } as never, 'geolocation', {
+        style: { color: '#ffffff', fillColor: '#2563eb', weight: 2.5, radius: 7, fillOpacity: 1 } as never,
+      });
+
+      mapView.render();
+      mapView.map.setView([latitude, longitude], Math.max(mapView.map.getZoom(), 14));
+
+      geoResult.classList.remove('hidden');
+      geoResult.innerHTML = `
+        <div>Found you at <b>${latitude.toFixed(5)}, ${longitude.toFixed(5)}</b></div>
+        <div style="color:var(--text-3);margin-top:3px;">Accurate to about ${metresLabel(accuracy)}</div>`;
+      toast(`Added “${layer.name}”.`);
+    },
+    (err) => {
+      busyReset();
+      const why =
+        err.code === err.PERMISSION_DENIED ? 'You declined the location request. Allow it in the browser’s site settings to use this.'
+        : err.code === err.POSITION_UNAVAILABLE ? 'Your device could not determine a position.'
+        : 'The location request timed out.';
+      toast(why, 'error', 8000);
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+  );
+});
+
+document.getElementById('geo-route')!.addEventListener('click', async () => {
+  if (!myPosition) { toast('Find your location first.', 'warn'); return; }
+  const target = store.layer(geoTarget.value);
+  const roads = store.layer(geoRoads.value);
+  if (!target || !roads) { toast('Choose a facility layer and a road layer.', 'warn'); return; }
+
+  busy(true, 'Routing from your location…');
+  try {
+    const origin = {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: myPosition },
+        properties: { name: 'My location' },
+      }],
+    } as never;
+
+    const res = await runInWorker<{
+      points: Feature[]; routes: Feature[]; unreachable: number; times: number[];
+    }>({
+      kind: 'networkNearest',
+      origins: origin,
+      facilities: target.data,
+      roads: roads.data,
+      mode: 'drive',
+      nameField: null,
+      routes: true,
+    }, busyMessage);
+
+    if (!res.routes.length) {
+      toast('No route found — your location may be outside the road layer.', 'warn', 7000);
+      return;
+    }
+
+    const route = res.routes[0];
+    const props = (route.properties ?? {}) as Record<string, unknown>;
+    const layer = store.addLayer(`Route to ${props.nearest_facility}`, {
+      type: 'FeatureCollection', features: res.routes,
+    } as never, 'geolocation', {
+      style: { color: '#2563eb', weight: 3.5, opacity: 0.9, fillOpacity: 0, dashArray: '' } as never,
+    });
+
+    store.emit();
+    mapView.render();
+    mapView.zoomTo(layer);
+
+    geoResult.classList.remove('hidden');
+    geoResult.innerHTML = `
+      <div>Nearest: <b>${escapeHtml(String(props.nearest_facility))}</b></div>
+      <div>By road: <b>${metresLabel(Number(props.network_m))}</b></div>
+      <div>Driving time: <b>${fmt(Number(props.travel_minutes), 1)} min</b></div>`;
+    showStats('Route from your location', [
+      ['Destination', String(props.nearest_facility)],
+      ['Road distance', metresLabel(Number(props.network_m))],
+      ['Driving time', `${fmt(Number(props.travel_minutes), 1)} min`],
+    ]);
+  } catch (err) {
+    const message = (err as Error).message;
+    if (message !== 'Cancelled.') toast(message, 'error', 8000);
+  } finally {
+    busyReset();
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Toolbox                                                             */

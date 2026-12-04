@@ -14,7 +14,7 @@ import { fc, repPoint } from '../util';
 
 type Request =
   | { id: number; kind: 'serviceArea'; facilities: FeatureCollection; roads: FeatureCollection;
-      breaks: number[]; mode: TravelMode; smoothing: number }
+      breaks: number[]; mode: TravelMode; smoothing: number; exact: boolean }
   | { id: number; kind: 'diffusion'; origin: Position; roads: FeatureCollection;
       perDay: number; days: number; smoothing: number }
   | { id: number; kind: 'networkNearest'; origins: FeatureCollection; facilities: FeatureCollection;
@@ -37,7 +37,7 @@ ctx.onmessage = (event: MessageEvent<Request>) => {
     switch (req.kind) {
       case 'serviceArea': {
         progress('Building road graph…');
-        const res = serviceArea(req.facilities, req.roads, req.breaks, req.mode, req.smoothing, progress);
+        const res = serviceArea(req.facilities, req.roads, req.breaks, req.mode, req.smoothing, progress, req.exact);
         post({ id: req.id, type: 'done', payload: res });
         return;
       }

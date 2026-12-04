@@ -89,6 +89,16 @@
           </div>
 
           <div class="panel-section">
+            <h3>Your location</h3>
+            <p class="note">Put yourself on the map, then route to a facility along real roads.</p>
+            <button id="geo-locate" class="btn">Use my current location</button>
+            <div id="geo-result" class="result-box hidden"></div>
+            <label style="margin-top:10px;">Route to<select id="geo-target" class="control"></select></label>
+            <label>Along<select id="geo-roads" class="control"></select></label>
+            <button id="geo-route" class="btn primary">Route from my location</button>
+          </div>
+
+          <div class="panel-section">
             <div class="section-head">
               <h3>Download from OpenStreetMap</h3>
               <span class="hint" id="osm-area">—</span>
@@ -162,7 +172,13 @@
           <div id="scalebar" class="map-widget"></div>
           <div id="coords" class="map-widget"></div>
         </div>
-        <div id="busy" class="busy hidden"><div class="spinner"></div><span id="busy-text">Working…</span></div>
+        <div id="busy" class="busy hidden">
+          <div class="busy-card">
+            <div class="spinner"></div>
+            <span id="busy-text">Working…</span>
+            <button id="busy-cancel" class="btn danger">Cancel</button>
+          </div>
+        </div>
       </div>
 
       <aside id="right-panel">

@@ -131,6 +131,7 @@ export class LayoutComposer {
     if (el.kind === 'map' || el.kind === 'inset') {
       host.style.border = `${p.borderWidth ?? 1}px solid ${p.borderColor ?? '#333333'}`;
       host.style.background = '#fff';
+      host.classList.toggle('frame-active', store.selectedElementId === el.id);
       let mount = host.querySelector<HTMLElement>('.frame-map');
       if (!mount) {
         mount = document.createElement('div');
@@ -157,7 +158,7 @@ export class LayoutComposer {
         zoomControl: false,
         attributionControl: false,
         dragging: true,
-        scrollWheelZoom: false,
+        scrollWheelZoom: false, // enabled only while this frame is selected
         doubleClickZoom: true,
         keyboard: false,
       });
@@ -208,6 +209,12 @@ export class LayoutComposer {
         interactive: false,
       }).addTo(map);
     }
+
+    // Only the selected frame takes the wheel, so scrolling the page past an
+    // unselected map does not silently rescale it.
+    const selected = store.selectedElementId === el.id;
+    if (selected) map.scrollWheelZoom.enable();
+    else map.scrollWheelZoom.disable();
 
     if (isNew) setTimeout(() => map!.invalidateSize(), 60);
     else map.invalidateSize();
@@ -425,11 +432,16 @@ export class LayoutComposer {
       if (!elNode) {
         store.selectedElementId = null;
         store.emit();
+        this.render();
         return;
       }
       const id = elNode.dataset.id!;
+      const changed = store.selectedElementId !== id;
       store.selectedElementId = id;
       store.emit();
+      // Selection changes what is drawn — the outline, the handles, and which
+      // map frame accepts the wheel — so the page has to be repainted here.
+      if (changed) this.render();
 
       const handle = target.dataset.handle as 'nw' | 'ne' | 'sw' | 'se' | undefined;
       const el = store.element(id);

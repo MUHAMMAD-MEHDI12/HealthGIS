@@ -31,6 +31,7 @@ export function serviceArea(
   mode: TravelMode,
   smoothingMetres = 400,
   progress?: (m: string) => void,
+  exact = false,
 ): ServiceAreaResult {
   const graph = new RoadGraph(roads, mode);
   if (graph.size === 0) throw new Error('The road layer produced no routable segments.');
@@ -67,6 +68,7 @@ export function serviceArea(
       travel: mode === 'drive' ? 'Drive time' : 'Walk time',
     }),
     progress,
+    exact,
   );
 
   return {
@@ -90,10 +92,16 @@ export function networkBands(
   metric: 'cost' | 'len',
   props: (limit: number, lower: number, index: number, count: number) => Record<string, unknown>,
   progress?: (m: string) => void,
+  exact = false,
 ): Feature[] {
-  // Buffering is the expensive step, so each band buffers only the line work
-  // that is new to it and unions that onto what came before. Buffering every
-  // band's full extent instead repeats the innermost work once per band.
+  // Each band buffers only the line work that is new to it, so the innermost
+  // area is not re-buffered once per band.
+  //
+  // Those increments already tile the reachable area: painting them outermost
+  // first gives nested bands on screen without a single boolean operation.
+  // union and difference are the slowest step by far on a dense network — they
+  // are what used to lock the tab — so they run only when `exact` asks for
+  // topologically clean, non-overlapping rings for export.
   const bands: Feature[] = [];
   let cumulative: Feature | null = null;
 
@@ -102,20 +110,21 @@ export function networkBands(
     const lower = i > 0 ? limits[i - 1] : 0;
     const segments = bandSegments(graph, costs, lower, limits[i], metric);
     const grown = segments.length ? bufferSegments(segments, smoothingMetres) : null;
-
     if (!grown) continue;
 
     let ring: Feature = grown;
-    if (cumulative) {
-      try { ring = (turf.difference(turf.featureCollection([grown, cumulative] as never)) as Feature) ?? grown; }
-      catch { /* keep the unclipped band */ }
+    if (exact) {
+      progress?.(`Cleaning band ${i + 1} of ${limits.length}…`);
+      if (cumulative) {
+        try { ring = (turf.difference(turf.featureCollection([grown, cumulative] as never)) as Feature) ?? grown; }
+        catch { /* keep the unclipped band */ }
+      }
+      try {
+        cumulative = cumulative
+          ? ((turf.union(turf.featureCollection([cumulative, grown] as never)) as Feature) ?? grown)
+          : grown;
+      } catch { cumulative = grown; }
     }
-
-    try {
-      cumulative = cumulative
-        ? ((turf.union(turf.featureCollection([cumulative, grown] as never)) as Feature) ?? grown)
-        : grown;
-    } catch { cumulative = grown; }
 
     if (!ring.geometry) continue;
     ring.properties = props(limits[i], lower, i, limits.length);

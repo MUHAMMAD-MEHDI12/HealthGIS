@@ -56,6 +56,23 @@ export function runInWorker<T>(
   });
 }
 
+/**
+ * Abandon everything in flight and tear the worker down.
+ *
+ * A geometry operation already inside JSTS cannot be interrupted politely, so
+ * stopping means terminating the thread. The next call builds a fresh one.
+ */
+export function cancelWork(): void {
+  for (const [, entry] of pending) entry.reject(new Error('Cancelled.'));
+  pending.clear();
+  worker?.terminate();
+  worker = null;
+}
+
+export function workBusy(): boolean {
+  return pending.size > 0;
+}
+
 /** True when this browser can run the module worker the analysis needs. */
 export function workerAvailable(): boolean {
   return typeof Worker !== 'undefined';

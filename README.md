@@ -12,6 +12,8 @@ A browser-based GIS for health accessibility analysis and publication-ready map 
 
 Load your data, style it, and analyse it.
 
+**Your location** — put yourself on the map from the browser's geolocation, then route to the nearest facility along real roads and get the distance and driving time.
+
 **Works anywhere in the world.** Search any city, district or address (Nominatim), then download live OpenStreetMap data for the current view — or for a shape you drew, with results clipped back to it: hospitals, clinics and doctors, pharmacies, schools, fast food, restaurants and cafes, the driving or walking road network, buildings, residential land use, administrative boundaries, and rivers and water. Downloads are tried across three public Overpass mirrors in turn, tags are trimmed to the ones that matter for analysis, and the extent is refused above 10,000 km² because the query would time out.
 
 **Supported formats** — GeoJSON, CSV (latitude/longitude or WKT), KML, GPX, and zipped Shapefiles. Drop files anywhere on the map or use the Data tab.
@@ -31,7 +33,7 @@ Load your data, style it, and analyse it.
 
 Notes on the ones that aren't obvious:
 
-- **Network service area** builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment, which is what gives an isochrone its network-following edge — then buffers and dissolves it. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` classes, `maxspeed` and `oneway`.
+- **Network service area** offers two output styles: a few discrete **bands**, or a **smooth surface** that divides the longest break into twelve steps and drops the outlines, giving the continuous accessibility gradient familiar from published maps. It builds a routable graph from your road layer, runs multi-source Dijkstra from every facility, extracts the reachable sub-network — including the partially-traversed tail of each edge where the time budget runs out mid-segment, which is what gives an isochrone its network-following edge — then buffers and dissolves it. Successive bands are differenced so they nest as true rings. Honours `highway`/`fclass` classes, `maxspeed` and `oneway`.
 - **Network distance to nearest facility** returns, for every origin point, the travel time and road distance to its nearest facility, the facility's name, and optionally the route line itself, reconstructed from the shortest-path tree.
 - **Cluster detection** is Kulldorff's circular spatial scan. Circles grow around candidate centres; for each, the Poisson log-likelihood ratio of the case rate inside against outside is computed, and the largest is the most likely cluster. Significance comes from Monte Carlo replications that scatter the same number of cases across the population at random — so the p-value is earned, not assumed. A cluster that fails the test is drawn dashed and grey rather than red.
 - **Assign cases to nearest source** is John Snow's Broad Street argument: every case goes to its closest candidate source, and the share taken by the leading one is reported. Pair it with **Thiessen catchments** to draw the territory each source owns, and with **Clustering test** (Clark–Evans) to check whether the pattern is clustered at all before reading anything into it.
@@ -42,7 +44,11 @@ Notes on the ones that aren't obvious:
 
 The network tools — service area, nearest facility, spread simulation — run in a Web Worker, so a long computation never freezes the page. The spinner names the stage it is on and the interface stays usable throughout.
 
-Bands are built incrementally: each one buffers only the line work that is new to it and unions that onto what came before, rather than re-buffering everything inside it once per band. Buffering is the expensive step, and on a four-band service area this roughly halves the total time.
+Bands are built incrementally: each one buffers only the line work that is new to it, rather than re-buffering everything inside it once per band.
+
+Those increments already tile the reachable area, so painting them outermost-first gives nested bands with no polygon boolean operations at all. union and difference are by far the slowest step on a dense network — they are what used to lock the tab — so they run only when you tick **Exact non-overlapping rings**, which matters for export and not for display. Twelve bands now cost about the same as four.
+
+Any running analysis can be cancelled from the progress overlay, which names the stage it is on.
 
 ### Accuracy
 

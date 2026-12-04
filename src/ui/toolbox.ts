@@ -139,7 +139,8 @@ function openToolDialog(tool: Tool, hooks: ToolboxHooks): void {
       const output = await tool.run(ctx);
       hooks.onRun(tool, output);
     } catch (err) {
-      hooks.onError((err as Error).message);
+      const message = (err as Error).message;
+      if (message !== 'Cancelled.') hooks.onError(message);
     } finally {
       hooks.setBusy(false);
     }

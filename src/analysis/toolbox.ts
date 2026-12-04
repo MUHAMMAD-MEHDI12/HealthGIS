@@ -102,14 +102,26 @@ export const TOOLS: Tool[] = [
       { key: 'roads', label: 'Road layer', type: 'layer', kinds: ['line'] },
       { key: 'mode', label: 'Travel mode', type: 'select', default: 'drive',
         options: [['drive', 'Drive'], ['walk', 'Walk']] },
-      { key: 'breaks', label: 'Time breaks (minutes)', type: 'text', default: '5, 10, 15, 20' },
+      { key: 'style', label: 'Output style', type: 'select', default: 'bands',
+        options: [['bands', 'Bands — a few time steps'], ['surface', 'Smooth surface — continuous gradient']],
+        hint: 'A surface divides the longest break into twelve steps for a continuous look.' },
+      { key: 'breaks', label: 'Time breaks (minutes)', type: 'text', default: '5, 10, 15, 20',
+        hint: 'For a surface only the largest value is used.' },
       { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 400, min: 40, step: 50,
         hint: 'How far either side of a reachable road the band extends.' },
+      { key: 'exact', label: 'Exact non-overlapping rings (slower)', type: 'boolean', default: false,
+        hint: 'Only needed when exporting the bands for further geoprocessing.' },
     ],
     async run(ctx) {
-      const breaks = ctx.str('breaks').split(/[,;\s]+/).map(Number).filter((n) => n > 0);
+      let breaks = ctx.str('breaks').split(/[,;\s]+/).map(Number).filter((n) => n > 0);
       if (!breaks.length) throw new Error('Enter at least one time break, for example 5, 10, 15.');
       const mode = ctx.str('mode') as TravelMode;
+      const surface = ctx.str('style') === 'surface';
+
+      if (surface) {
+        const max = Math.max(...breaks);
+        breaks = Array.from({ length: 12 }, (_, i) => Number(((max * (i + 1)) / 12).toFixed(2)));
+      }
 
       const res = await runInWorker<{
         bands: FeatureCollection; reachedNodes: number; totalNodes: number; unreachedFacilities: number;
@@ -120,6 +132,7 @@ export const TOOLS: Tool[] = [
         breaks,
         mode,
         smoothing: ctx.num('smoothing'),
+        exact: ctx.bool('exact'),
       }, ctx.progress);
 
       if (!res.bands.features.length) throw new Error('No service area could be built — the network may be too sparse.');
@@ -128,11 +141,14 @@ export const TOOLS: Tool[] = [
         layers: [{
           name: `${mode === 'drive' ? 'Drive' : 'Walk'} time — ${ctx.layerName('facilities')}`,
           data: res.bands,
-          style: { classField: 'band_index', classRamp: 'gyr', fillOpacity: 0.72, weight: 0.9 },
+          style: surface
+            ? { classField: 'band_index', classRamp: 'gyr', fillOpacity: 0.85, weight: 0, opacity: 0 }
+            : { classField: 'band_index', classRamp: 'gyr', fillOpacity: 0.72, weight: 0.9 },
         }],
         stats: [
           ['Mode', mode === 'drive' ? 'Driving' : 'Walking'],
-          ['Breaks', `${breaks.join(', ')} min`],
+          ['Style', surface ? 'Smooth surface (12 steps)' : 'Bands'],
+          ['Breaks', surface ? `up to ${Math.max(...breaks)} min` : `${breaks.join(', ')} min`],
           ['Facilities routed', String(ctx.layer('facilities').features.length - res.unreachedFacilities)],
           ['Not on network', String(res.unreachedFacilities)],
           ['Network nodes', res.totalNodes.toLocaleString()],
