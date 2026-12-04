@@ -8,7 +8,11 @@ export interface ToolboxHooks {
   onRun(tool: Tool, output: ToolOutput): void;
   onError(message: string): void;
   setBusy(on: boolean, message?: string): void;
+  /** Bounding box the inputs should be trimmed to, or null for no trimming. */
+  extent?(): [number, number, number, number] | null;
 }
+
+let activeHooks: ToolboxHooks | null = null;
 
 /** Remembered between runs, so re-running a tool keeps your last settings. */
 const memory = new Map<string, Record<string, string>>();
@@ -21,6 +25,7 @@ export function renderToolbox(host: HTMLElement, hooks: ToolboxHooks): void {
     </div>
     <div id="tool-list"></div>`;
 
+  activeHooks = hooks;
   const list = host.querySelector<HTMLElement>('#tool-list')!;
   const search = host.querySelector<HTMLInputElement>('#tool-search')!;
 
@@ -179,8 +184,43 @@ function paramHtml(p: Param, saved: Record<string, string>): string {
   }
 }
 
+/**
+ * Keep only features that touch the box, by bounding box alone.
+ *
+ * A real geometric clip would be exact and far slower; for trimming inputs
+ * before analysis the box test is what matters, and anything it lets through
+ * the tool handles anyway.
+ */
+function trim(data: FeatureCollection, box: [number, number, number, number]): FeatureCollection {
+  const [west, south, east, north] = box;
+  const features = data.features.filter((f) => {
+    if (!f.geometry || !('coordinates' in f.geometry)) return false;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const visit = (c: unknown): void => {
+      if (!Array.isArray(c)) return;
+      if (typeof c[0] === 'number') {
+        const [x, y] = c as number[];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        return;
+      }
+      for (const part of c) visit(part);
+    };
+    visit((f.geometry as { coordinates: unknown }).coordinates);
+    return maxX >= west && minX <= east && maxY >= south && minY <= north;
+  });
+  return { type: 'FeatureCollection', features } as FeatureCollection;
+}
+
 function makeContext(values: Record<string, string>, progress: (m: string) => void): ToolContext {
-  const layerOf = (key: string): FeatureCollection | null => store.layer(values[key])?.data ?? null;
+  const box = activeHooks?.extent?.() ?? null;
+  const layerOf = (key: string): FeatureCollection | null => {
+    const data = store.layer(values[key])?.data;
+    if (!data) return null;
+    if (!box) return data;
+    const trimmed = trim(data, box);
+    return trimmed.features.length ? trimmed : data;
+  };
   return {
     layer(key) {
       const l = layerOf(key);

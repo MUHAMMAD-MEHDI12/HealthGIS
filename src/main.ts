@@ -16,6 +16,7 @@ import { bboxOf } from './util';
 import { nearestFacility } from './analysis/tools';
 import { renderToolbox } from './ui/toolbox';
 import { cancelWork, runInWorker } from './analysis/runner';
+import { History, clearSession, loadSession, scheduleSave, type SavedSession } from './io/persist';
 import type { Feature } from 'geojson';
 import { Digitizer, type DrawShape } from './map/digitize';
 import type { ElementKind, Layer, Orientation, PageSize } from './types';
@@ -30,6 +31,14 @@ import {
 
 const mapView = new MapView(document.getElementById('map')!);
 const composer = new LayoutComposer(document.getElementById('page')!);
+composer.viewProvider = () => {
+  const c = mapView.map.getCenter();
+  return { lat: c.lat, lng: c.lng, zoom: mapView.map.getZoom() };
+};
+composer.setViewProvider(() => {
+  const c = mapView.map.getCenter();
+  return { lat: c.lat, lng: c.lng, zoom: mapView.map.getZoom() };
+});
 let probeActive = false;
 
 store.subscribe(() => {
@@ -37,6 +46,7 @@ store.subscribe(() => {
   renderDigitizeTargets();
   renderExtentOptions();
   renderGeoSelects();
+  renderAnalysisExtent();
   renderLayerSelects();
   renderSymbology();
   renderElementList();
@@ -106,7 +116,7 @@ function renderLayerList(): void {
       const layer = store.layer(id);
       if (!layer) return;
       if (act === 'vis') { layer.visible = !layer.visible; store.emit(); mapView.render(); return; }
-      if (act === 'del') { store.removeLayer(id); mapView.render(); return; }
+      if (act === 'del') { remember(); store.removeLayer(id); mapView.render(); return; }
       store.selectedLayerId = id;
       store.emit();
     });
@@ -121,7 +131,7 @@ function renderLayerList(): void {
       e.preventDefault();
       node.classList.remove('drag-over');
       const from = e.dataTransfer?.getData('text/plain');
-      if (from && from !== id) { store.moveLayer(from, id); mapView.render(); }
+      if (from && from !== id) { remember(); store.moveLayer(from, id); mapView.render(); }
     });
   });
 }
@@ -249,6 +259,7 @@ document.getElementById('map-container')!.addEventListener('drop', (e) => {
 });
 
 async function handleFiles(files: File[]): Promise<void> {
+  remember();
   busy(true, 'Reading files…');
   await nextFrame();
   try {
@@ -273,6 +284,7 @@ async function handleFiles(files: File[]): Promise<void> {
 }
 
 document.getElementById('load-demo')!.addEventListener('click', () => {
+  remember();
   for (const d of demoLayers().reverse()) {
     store.addLayer(d.name, d.data, undefined, { style: d.style as never, visible: d.visible });
   }
@@ -283,6 +295,8 @@ document.getElementById('load-demo')!.addEventListener('click', () => {
 });
 
 document.getElementById('clear-all')!.addEventListener('click', () => {
+  remember();
+  void clearSession();
   store.clearLayers();
   mapView.render();
   composer.refreshFrames();
@@ -539,6 +553,116 @@ async function run(label: string, fn: () => void): Promise<void> {
 }
 
 
+
+/* ------------------------------------------------------------------ */
+/* Session persistence and undo                                        */
+/* ------------------------------------------------------------------ */
+
+const history = new History();
+let restoring = false;
+
+function snapshot() {
+  return { layers: store.layers, elements: store.elements, page: store.page };
+}
+
+/** Record the state before a change, so Ctrl+Z can return to it. */
+function remember(): void {
+  if (!restoring) history.push(snapshot());
+}
+
+function sessionState(): SavedSession {
+  const c = mapView.map.getCenter();
+  return {
+    version: 1,
+    savedAt: new Date().toISOString(),
+    layers: store.layers,
+    elements: store.elements,
+    page: store.page,
+    view: {
+      center: [c.lat, c.lng],
+      zoom: mapView.map.getZoom(),
+      basemap: (document.getElementById('basemap-select') as HTMLSelectElement).value,
+    },
+  };
+}
+
+function applySnapshot(snap: ReturnType<typeof snapshot>): void {
+  restoring = true;
+  store.layers = snap.layers;
+  store.elements = snap.elements;
+  store.page = snap.page;
+  store.selectedLayerId = snap.layers[0]?.id ?? null;
+  store.selectedElementId = null;
+  store.emit();
+  mapView.render();
+  composer.render();
+  restoring = false;
+}
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement).isContentEditable) return;
+  if (!(e.ctrlKey || e.metaKey)) return;
+
+  const key = e.key.toLowerCase();
+  if (key === 'z' && !e.shiftKey) {
+    const prev = history.undo(snapshot());
+    if (!prev) { toast('Nothing left to undo.', 'warn'); return; }
+    applySnapshot(prev);
+    toast('Undone.');
+    e.preventDefault();
+  } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+    const next = history.redo(snapshot());
+    if (!next) { toast('Nothing to redo.', 'warn'); return; }
+    applySnapshot(next);
+    toast('Redone.');
+    e.preventDefault();
+  } else if (key === 's') {
+    e.preventDefault();
+    void saveProject();
+    }
+});
+
+// Every change to the store is worth keeping; the save itself is debounced.
+store.subscribe(() => {
+  if (!restoring) scheduleSave(sessionState);
+});
+mapView.map.on('moveend zoomend', () => scheduleSave(sessionState, 4000));
+
+async function restoreSession(): Promise<boolean> {
+  const saved = await loadSession();
+  if (!saved || !saved.layers?.length) return false;
+
+  restoring = true;
+  store.layers = saved.layers;
+  store.elements = saved.elements ?? [];
+  store.page = saved.page ?? store.page;
+  store.selectedLayerId = saved.layers[0]?.id ?? null;
+
+  (document.getElementById('page-size') as HTMLSelectElement).value = store.page.size;
+  (document.getElementById('page-orientation') as HTMLSelectElement).value = store.page.orientation;
+  composer.setPage(store.page.size, store.page.orientation);
+
+  if (saved.view) {
+    const key = resolveBasemapKey(saved.view.basemap);
+    mapView.map.setView(saved.view.center, saved.view.zoom);
+    mapView.setBasemap(key);
+    (document.getElementById('basemap-select') as HTMLSelectElement).value = key;
+  }
+
+  store.emit();
+  mapView.render();
+  restoring = false;
+
+  const when = new Date(saved.savedAt);
+  const mins = Math.round((Date.now() - when.getTime()) / 60000);
+  toast(
+    `Restored your last session — ${saved.layers.length} layer(s), saved ${
+      mins < 1 ? 'moments' : mins < 60 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(mins / 60)} hour(s)`
+    } ago.`, 'ok', 8000);
+  return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* Your location                                                       */
 /* ------------------------------------------------------------------ */
@@ -683,10 +807,51 @@ document.getElementById('geo-route')!.addEventListener('click', async () => {
 /* Toolbox                                                             */
 /* ------------------------------------------------------------------ */
 
+const analysisExtent = document.getElementById('analysis-extent') as HTMLSelectElement;
+
+/** Keep the extent list showing every polygon layer that could bound analysis. */
+function renderAnalysisExtent(): void {
+  const prev = analysisExtent.value;
+  const polys = store.layers.filter((l) => l.kind === 'polygon' || l.kind === 'mixed');
+  analysisExtent.innerHTML =
+    '<option value="all">Whole layer — no trimming</option>' +
+    '<option value="view">Current map view</option>' +
+    polys.map((l) => `<option value="${l.id}">Shape: ${escapeHtml(l.name)}</option>`).join('');
+  if ([...analysisExtent.options].some((o) => o.value === prev)) analysisExtent.value = prev;
+  else analysisExtent.value = 'view';
+  updateExtentCount();
+}
+
+function analysisBox(): [number, number, number, number] | null {
+  const v = analysisExtent.value;
+  if (v === 'all') return null;
+  if (v === 'view') {
+    const b = mapView.map.getBounds();
+    return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  }
+  const layer = store.layer(v);
+  if (!layer?.data.features.length) return null;
+  const [west, south, east, north] = bboxOf(layer.data);
+  return Number.isFinite(west) ? [west, south, east, north] : null;
+}
+
+function updateExtentCount(): void {
+  const el = document.getElementById('extent-count');
+  if (!el) return;
+  const box = analysisBox();
+  el.textContent = box ? `${fmt(bboxAreaKm2({ west: box[0], south: box[1], east: box[2], north: box[3] }), 0)} km²` : 'everything';
+  el.style.color = box ? 'var(--accent)' : 'var(--text-3)';
+}
+
+analysisExtent.addEventListener('change', updateExtentCount);
+mapView.map.on('moveend zoomend', updateExtentCount);
+
 renderToolbox(document.getElementById('toolbox-host')!, {
+  extent: analysisBox,
   setBusy: (on, message) => busy(on, message),
   onError: (message) => toast(message, 'error', 8000),
   onRun: (tool, output) => {
+    if (output.layers?.length) remember();
     for (const out of output.layers ?? []) {
       if (!out.data.features.length) {
         toast(`${tool.name}: no features produced.`, 'warn');
@@ -792,6 +957,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-layout-cmd]').forEach((btn) 
   btn.addEventListener('click', () => composer.command(btn.dataset.layoutCmd!));
 });
 
+document.getElementById('sync-view')!.addEventListener('click', () => {
+  composer.syncFramesToView();
+  toast('Map frames moved to the current map view.');
+});
+
 (document.getElementById('page-size') as HTMLSelectElement).addEventListener('change', updatePage);
 (document.getElementById('page-orientation') as HTMLSelectElement).addEventListener('change', updatePage);
 
@@ -886,7 +1056,9 @@ document.getElementById('export-svg')!.addEventListener('click', () => {
 /* Project save / open                                                 */
 /* ------------------------------------------------------------------ */
 
-document.getElementById('save-project')!.addEventListener('click', () => {
+document.getElementById('save-project')!.addEventListener('click', () => { void saveProject(); });
+
+function saveProject(): void {
   const centre = mapView.map.getCenter();
   const project = {
     version: 1,
@@ -907,7 +1079,7 @@ document.getElementById('save-project')!.addEventListener('click', () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   toast('Project saved.');
-});
+}
 
 const projectInput = document.getElementById('project-input') as HTMLInputElement;
 document.getElementById('load-project')!.addEventListener('click', () => projectInput.click());
@@ -948,6 +1120,15 @@ projectInput.addEventListener('change', async () => {
 store.emit();
 mapView.render();
 mapView.map.setView([31.52, 74.35], 11);
+
+void restoreSession().then((restored) => {
+  if (restored) {
+    showStats('Session restored', [
+      ['Layers', String(store.layers.length)],
+      ['Undo', 'Ctrl+Z · Ctrl+Shift+Z to redo'],
+    ]);
+  }
+});
 
 // Open on the Data tab: with no layers yet, that is where the work starts.
 (document.querySelector('.panel-tabs button[data-panel="data"]') as HTMLButtonElement | null)?.click();

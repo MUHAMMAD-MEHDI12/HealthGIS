@@ -149,6 +149,17 @@
 
         <!-- Analysis -->
         <div class="panel-body hidden" data-panel-body="analysis">
+          <div class="panel-section">
+            <div class="section-head">
+              <h3>Analysis area</h3>
+              <span class="hint" id="extent-count">—</span>
+            </div>
+            <p class="note">Trimming the inputs before a tool runs is the single biggest thing you can do for speed.</p>
+            <select id="analysis-extent" class="control">
+              <option value="all">Whole layer — no trimming</option>
+              <option value="view" selected>Current map view</option>
+            </select>
+          </div>
           <div id="toolbox-host"></div>
         </div>
       </aside>
@@ -296,6 +307,8 @@
           <button data-layout-cmd="back" title="Send to back">Send back</button>
           <button data-layout-cmd="duplicate" title="Duplicate">Duplicate</button>
           <button data-layout-cmd="delete" class="danger" title="Delete">Delete</button>
+          <span class="sep"></span>
+          <button id="sync-view" title="Point every map frame at the current map view">Match map view</button>
           <span class="sep"></span>
           <span class="hint">Drag to move · handles to resize · arrow keys nudge · Delete removes</span>
         </div>

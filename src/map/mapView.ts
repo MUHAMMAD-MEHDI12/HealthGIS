@@ -339,6 +339,66 @@ function popupHtml(f: Feature, layerName: string): string {
   return `<b>${escapeHtml(layerName)}</b>${rows || '<div class="note">No attributes</div>'}`;
 }
 
+export interface LegendEntry { label: string; color: string; stroke: string }
+
+/**
+ * What a legend should say about a layer.
+ *
+ * A classified layer is several things on one map — four time bands, five
+ * density classes — so a legend naming only the layer tells the reader nothing.
+ * This returns one entry per class, with the colour actually drawn.
+ */
+export function legendEntriesFor(layer: GisLayer): LegendEntry[] {
+  const s = layer.style;
+  const field = s.classField;
+  const flat = [{ label: layer.name, color: s.fillColor, stroke: s.color }];
+  if (!field) return flat;
+
+  const ramp = RAMPS[s.classRamp ?? 'teal'] ?? RAMPS.teal;
+  const first = layer.data.features[0]?.properties as Record<string, unknown> | undefined;
+
+  // Ordered bands carry their own labels — "0–5 min", "Day 3".
+  if (field === 'band_index' && first && typeof first.band_count === 'number') {
+    const n = Math.max(1, Number(first.band_count));
+    const seen = new Map<number, string>();
+    for (const f of layer.data.features) {
+      const props = (f.properties ?? {}) as Record<string, unknown>;
+      const i = Number(props.band_index ?? 0);
+      if (!seen.has(i)) seen.set(i, String(props.label ?? `Class ${i + 1}`));
+    }
+    return [...seen.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([i, label]) => {
+        const t = n === 1 ? 0 : i / (n - 1);
+        const color = ramp[Math.round(t * (ramp.length - 1))];
+        return { label, color, stroke: darken(color, 0.3) };
+      });
+  }
+
+  // Otherwise quantile breaks, labelled by the range each covers.
+  const values: number[] = [];
+  for (const f of layer.data.features) {
+    const v = Number((f.properties as Record<string, unknown>)?.[field]);
+    if (Number.isFinite(v)) values.push(v);
+  }
+  if (values.length < 2) return flat;
+
+  const sorted = [...values].sort((a, b) => a - b);
+  const breaks = ramp.map((_, i) => sorted[Math.floor((i / ramp.length) * (sorted.length - 1))]);
+  const max = sorted[sorted.length - 1];
+
+  return ramp.map((color, i) => {
+    const lo = breaks[i];
+    const hi = i + 1 < ramp.length ? breaks[i + 1] : max;
+    const fmtN = (n: number) => (Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(2).replace(/\.?0+$/, ''));
+    return {
+      label: i + 1 === ramp.length ? `${fmtN(lo)} +` : `${fmtN(lo)} – ${fmtN(hi)}`,
+      color,
+      stroke: darken(color, 0.3),
+    };
+  });
+}
+
 /** Mix a hex colour toward black by `amount` (0–1). */
 export function darken(hex: string, amount: number): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());

@@ -50,6 +50,8 @@ Those increments already tile the reachable area, so painting them outermost-fir
 
 Any running analysis can be cancelled from the progress overlay, which names the stage it is on.
 
+Undo history shares feature geometry by reference rather than deep-cloning it. A road network is megabytes; twenty-five copies of one would exhaust memory. Only the containers are copied, which is enough because tools build new collections instead of editing existing ones in place.
+
 ### Accuracy
 
 Distances are geodesic (haversine). Areas are computed on the ellipsoid. Buffers are built in an azimuthal equidistant projection centred on each feature, so a 1,000 m buffer is 1,000 m in every direction rather than an ellipse. Simplify works in the data's own UTM zone — or an azimuthal equidistant projection when the extent spans more than two zones — so its tolerance is genuinely in metres; the chosen CRS is reported with the result.
@@ -61,6 +63,10 @@ Distances are geodesic (haversine). Areas are computed on the ellipsoid. Buffers
 **Cartographic defaults** — layers load with restrained styling rather than a random palette, auto-labelling only engages where there are few enough points to stay readable, and labels carry a white halo.
 
 **Basemaps** — Light Grey Canvas, Topographic, Street Map, Satellite Imagery, Dark Grey Canvas, OpenStreetMap, OpenTopoMap, or none. All keyless: providers that now require an API key (Carto, Stadia/Stamen) are deliberately excluded, because a basemap that silently fails is worse than one fewer choice. The grey canvases load a separate label layer over the base, which is what keeps place names legible under translucent analysis bands.
+
+**Nothing is lost.** Every layer, style and page setting is written to IndexedDB as you work and restored when you come back — a crash, a reload or a closed tab costs you nothing. **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo the last twenty-five changes; **Ctrl+S** saves a project file.
+
+**Analysis area** — trim the inputs to the current map view or to a shape you drew before a tool runs. This is the single biggest thing you can do for speed: a tool given a city's whole road network when it needs one district spends its time on roads you are not asking about.
 
 **Export** — any layer as GeoJSON or CSV.
 
@@ -75,6 +81,8 @@ A print composer in the spirit of the QGIS layout designer. Add elements, drag t
 Each element exposes its own properties. Text elements carry twelve fonts, size in points, six weights from light to extra bold, italic, underline, capitalisation, letter spacing, line height, colour, alignment and background. Other elements expose borders, backgrounds, scale-bar divisions and style, five north-arrow designs with free rotation, table row and column limits, and exact X/Y/width/height in millimetres.
 
 **Pages** — A4, A3, A2, Letter and a 900 × 600 mm poster, portrait or landscape, with snap-to-grid and margin guides.
+
+Map frames open on whatever the Map tab is looking at, not a fixed location. Select a frame to pan it; **Ctrl + scroll** (or pinch on a trackpad) zooms it, while a bare scroll moves the page so a stray gesture cannot silently rescale your map.
 
 **Export** — PNG at 96/150/300/600 dpi, PDF at true page size, or SVG (map frames embedded as raster). Projects save to a `.healthgis` file that restores layers, styling, page setup and every layout element.
 

@@ -3,7 +3,7 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { store } from '../state';
 import type { ElementKind, LayoutElement, Orientation, PageSize } from '../types';
-import { BASEMAPS, DEFAULT_BASEMAP, escapeHtml, resolveBasemapKey } from '../map/mapView';
+import { BASEMAPS, DEFAULT_BASEMAP, escapeHtml, legendEntriesFor, resolveBasemapKey } from '../map/mapView';
 import { downloadBlob, fmt, toast } from '../util';
 
 /** Page dimensions in millimetres, portrait. */
@@ -19,6 +19,8 @@ const MM_PER_PX = 0.2646; // 96 dpi screen reference
 const GRID_MM = 5;
 
 export class LayoutComposer {
+  /** Where the Map tab is looking, so a new frame opens on the same place. */
+  viewProvider: (() => { lat: number; lng: number; zoom: number }) | null = null;
   private page: HTMLElement;
   private zoom = 1;
   private frames = new Map<string, L.Map>();
@@ -27,6 +29,10 @@ export class LayoutComposer {
     startX: number; startY: number;
     orig: { x: number; y: number; w: number; h: number };
   } | null = null;
+
+  setViewProvider(fn: () => { lat: number; lng: number; zoom: number }): void {
+    this.viewProvider = fn;
+  }
 
   constructor(pageEl: HTMLElement) {
     this.page = pageEl;
@@ -81,6 +87,16 @@ export class LayoutComposer {
   add(kind: ElementKind): LayoutElement {
     const [pw, ph] = this.pageSizeMm();
     const defaults = defaultsFor(kind, pw, ph);
+
+    // A frame that opens on a hard-coded city when the data is elsewhere is
+    // just a blank map, so start where the user is actually looking.
+    const view = this.viewProvider?.();
+    if (view && (kind === 'map' || kind === 'inset')) {
+      defaults.props.lat = view.lat;
+      defaults.props.lng = view.lng;
+      defaults.props.zoom = kind === 'inset' ? Math.max(4, view.zoom - 5) : view.zoom;
+    }
+
     const el = store.addElement({
       kind,
       x: defaults.x, y: defaults.y, w: defaults.w, h: defaults.h,
@@ -210,11 +226,19 @@ export class LayoutComposer {
       }).addTo(map);
     }
 
-    // Only the selected frame takes the wheel, so scrolling the page past an
-    // unselected map does not silently rescale it.
-    const selected = store.selectedElementId === el.id;
-    if (selected) map.scrollWheelZoom.enable();
-    else map.scrollWheelZoom.disable();
+    // A plain wheel scrolls the page; ctrl+wheel — which is also what a
+    // trackpad pinch sends — zooms the frame under the pointer.
+    map.scrollWheelZoom.disable();
+    if (!(map as unknown as { _hgWheel?: boolean })._hgWheel) {
+      (map as unknown as { _hgWheel?: boolean })._hgWheel = true;
+      mount.addEventListener('wheel', (ev: WheelEvent) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const delta = ev.deltaY < 0 ? 1 : -1;
+        map!.setZoom(map!.getZoom() + delta, { animate: false });
+      }, { passive: false });
+    }
 
     if (isNew) setTimeout(() => map!.invalidateSize(), 60);
     else map.invalidateSize();
@@ -288,14 +312,25 @@ export class LayoutComposer {
       .filter((l) => l.visible)
       .map((l) => {
         const s = l.style;
-        const swatch =
+        const entries = legendEntriesFor(l);
+
+        const swatchFor = (color: string, stroke: string): string =>
           l.kind === 'point'
-            ? `<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${s.fillColor};border:1px solid ${s.color};"></span>`
+            ? `<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${color};border:1px solid ${stroke};flex:0 0 auto;"></span>`
             : l.kind === 'line'
-            ? `<span style="display:inline-block;width:18px;height:0;border-top:${Math.max(2, s.weight)}px solid ${s.color};"></span>`
-            : `<span style="display:inline-block;width:14px;height:11px;background:${s.fillColor};opacity:${s.fillOpacity};border:1px solid ${s.color};"></span>`;
+            ? `<span style="display:inline-block;width:18px;height:0;border-top:${Math.max(2, s.weight)}px solid ${color};flex:0 0 auto;"></span>`
+            : `<span style="display:inline-block;width:14px;height:11px;background:${color};opacity:${s.fillOpacity};border:1px solid ${stroke};flex:0 0 auto;"></span>`;
+
+        // A classified layer gets its name as a heading and one row per class.
+        if (entries.length > 1) {
+          return `<div style="margin-bottom:5px;">
+            <div style="font-weight:600;margin-bottom:2px;">${escapeHtml(l.name)}</div>
+            ${entries.map((e) => `<div style="display:flex;align-items:center;gap:7px;margin:0 0 2px 6px;">
+              ${swatchFor(e.color, e.stroke)}<span>${escapeHtml(e.label)}</span></div>`).join('')}
+          </div>`;
+        }
         return `<div style="display:flex;align-items:center;gap:7px;margin-bottom:3px;">
-          ${swatch}<span>${escapeHtml(l.name)}</span></div>`;
+          ${swatchFor(s.fillColor, s.color)}<span>${escapeHtml(l.name)}</span></div>`;
       })
       .join('');
 
@@ -615,6 +650,21 @@ export class LayoutComposer {
     </svg>`;
     downloadBlob(svg, `healthgis-layout-${store.page.size}.svg`, 'image/svg+xml');
     toast('Exported SVG. Map frames are embedded as raster images.');
+  }
+
+  /** Point every map frame at the main map's current view. */
+  syncFramesToView(): void {
+    const view = this.viewProvider?.();
+    if (!view) return;
+    for (const el of store.elements) {
+      if (el.kind !== 'map') continue;
+      el.props.lat = view.lat;
+      el.props.lng = view.lng;
+      el.props.zoom = view.zoom;
+      const map = this.frames.get(el.id);
+      map?.setView([view.lat, view.lng], view.zoom);
+    }
+    this.render();
   }
 
   /** Set the text of the first element of a kind, creating it when absent. */
