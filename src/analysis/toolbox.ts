@@ -107,8 +107,8 @@ export const TOOLS: Tool[] = [
         hint: 'A surface divides the longest break into twelve steps for a continuous look.' },
       { key: 'breaks', label: 'Time breaks (minutes)', type: 'text', default: '5, 10, 15, 20',
         hint: 'For a surface only the largest value is used.' },
-      { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 400, min: 40, step: 50,
-        hint: 'How far either side of a reachable road the band extends.' },
+      { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 150, min: 20, step: 25,
+        hint: 'How far either side of a reachable road the band reaches. Small values hug the street network; large ones merge it into a blob.' },
       { key: 'exact', label: 'Exact non-overlapping rings (slower)', type: 'boolean', default: false,
         hint: 'Only needed when exporting the bands for further geoprocessing.' },
     ],
@@ -562,7 +562,7 @@ export const TOOLS: Tool[] = [
       { key: 'roads', label: 'Road layer', type: 'layer', kinds: ['line'] },
       { key: 'rate', label: 'Spread rate (km per day)', type: 'number', default: 1.5, min: 0.05, step: 0.1 },
       { key: 'days', label: 'Days to simulate', type: 'number', default: 5, min: 1, max: 30, step: 1 },
-      { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 300, min: 40, step: 50 },
+      { key: 'smoothing', label: 'Detail / smoothing (m)', type: 'number', default: 150, min: 20, step: 25 },
     ],
     async run(ctx) {
       const originLayer = ctx.layer('origin');

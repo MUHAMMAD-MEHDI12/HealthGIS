@@ -29,7 +29,7 @@ export function serviceArea(
   roads: FeatureCollection,
   breaksMinutes: number[],
   mode: TravelMode,
-  smoothingMetres = 400,
+  smoothingMetres = 150,
   progress?: (m: string) => void,
   exact = false,
 ): ServiceAreaResult {
